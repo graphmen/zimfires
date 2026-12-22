@@ -126,25 +126,26 @@ export function DataPortal({ children }: { children: React.ReactElement }) {
   return (
     <Dialog>
       <DialogTrigger render={children} />
-      <DialogContent className="sm:max-w-[850px] h-[85vh] bg-white border-zinc-200 text-zinc-900 p-0 overflow-hidden shadow-2xl flex flex-col rounded-3xl">
-        <DialogHeader className="p-6 border-b border-primary/20 bg-primary relative overflow-hidden shrink-0">
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.05),transparent)] pointer-events-none"></div>
-          <div className="absolute top-0 left-0 w-full h-full opacity-5 pointer-events-none" style={{ backgroundImage: 'radial-gradient(#fff 1px, transparent 1px)', backgroundSize: '20px 20px' }}></div>
-          
-          <div className="flex items-center gap-4 mb-4 relative z-10">
-            <div className="h-11 w-11 rounded-xl bg-white/20 flex items-center justify-center border border-white/30 backdrop-blur-md shadow-lg shadow-black/5">
-              <Database className="h-5 w-5 text-white" />
+      <DialogContent className="sm:max-w-[820px] h-[82vh] bg-white border border-zinc-300 text-zinc-900 p-0 overflow-hidden shadow-xl flex flex-col rounded-lg">
+        <DialogHeader className="px-6 py-4 border-b border-zinc-200 bg-zinc-50 shrink-0 space-y-3">
+          <div className="flex items-center gap-3 pr-8">
+            <div className="h-9 w-9 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
+              <Database className="h-4 w-4 text-primary" />
             </div>
             <div>
-              <DialogTitle className="text-xl font-black uppercase tracking-tight text-white leading-none">Intelligence Hub</DialogTitle>
-              <DialogDescription className="text-white/80 text-[9px] font-bold uppercase tracking-[0.2em] mt-1.5">Foundational & Strategic Archives</DialogDescription>
+              <DialogTitle className="text-base font-heading font-bold text-zinc-900 leading-tight">
+                Geospatial Data Portal
+              </DialogTitle>
+              <DialogDescription className="text-xs text-zinc-500 mt-0.5">
+                Download official Zimbabwe boundaries, fire observations, and annual archives (ZINGSA)
+              </DialogDescription>
             </div>
           </div>
-          <div className="relative z-10">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/70" />
-            <Input 
-              placeholder="Search Intelligence Hub..." 
-              className="pl-11 bg-black/10 border-white/30 text-white placeholder:text-white/50 focus-visible:ring-white/40 h-11 rounded-2xl text-[11px] font-medium tracking-tight transition-all backdrop-blur-md shadow-inner"
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
+            <Input
+              placeholder="Search datasets by name or category…"
+              className="pl-9 bg-white border-zinc-300 text-zinc-900 placeholder:text-zinc-400 focus-visible:ring-1 focus-visible:ring-primary h-9 rounded-md text-xs"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -152,48 +153,40 @@ export function DataPortal({ children }: { children: React.ReactElement }) {
         </DialogHeader>
 
         <Tabs defaultValue="standard" className="flex-1 flex flex-col min-h-0 bg-white overflow-hidden">
-          <div className="px-6 py-4 bg-zinc-50 border-b border-zinc-200/80 shrink-0">
-            <TabsList className="bg-zinc-200/50 p-1.5 rounded-2xl h-auto flex w-fit gap-2">
-              <TabsTrigger 
-                value="standard" 
-                className="rounded-xl px-8 py-2.5 text-[10px] font-black uppercase tracking-widest transition-all data-[state=active]:bg-primary data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-primary/20 text-zinc-500 hover:text-primary"
+          <div className="px-6 bg-white border-b border-zinc-200 shrink-0">
+            <TabsList className="bg-transparent border-none h-10 p-0 gap-6">
+              <TabsTrigger
+                value="standard"
+                className="h-10 px-1 rounded-none bg-transparent shadow-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-primary text-xs font-semibold text-zinc-600"
               >
-                <div className="flex items-center gap-2">
-                  <div className="h-1.5 w-1.5 rounded-full bg-current"></div>
-                  Foundational
-                </div>
+                Core Datasets ({filteredDatasets.length})
               </TabsTrigger>
-              <TabsTrigger 
-                value="history" 
-                className="rounded-xl px-8 py-2.5 text-[10px] font-black uppercase tracking-widest transition-all data-[state=active]:bg-orange-600 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:shadow-orange-600/20 text-zinc-500 hover:text-orange-600"
+              <TabsTrigger
+                value="history"
+                className="h-10 px-1 rounded-none bg-transparent shadow-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:text-primary text-xs font-semibold text-zinc-600"
               >
-                <div className="flex items-center gap-2">
-                  <div className="h-1.5 w-1.5 rounded-full bg-current"></div>
-                  Archives (01-24)
-                </div>
+                Annual Fire Archives (2001–2024)
               </TabsTrigger>
             </TabsList>
           </div>
 
-          <TabsContent value="standard" className="flex-1 m-0 min-h-0 overflow-hidden">
+          <TabsContent value="standard" className="flex-1 m-0 min-h-0 overflow-hidden bg-zinc-50/50">
             <ScrollArea className="h-full">
-              <div className="p-6 md:p-8 space-y-12">
-                {/* Categorized Layout */}
-                {['Administrative', 'Fire Intelligence', 'Environmental', 'Climate'].map(cat => {
-                  const catDatasets = filteredDatasets.filter(d => d.category === cat)
+              <div className="p-5 sm:p-6 space-y-6">
+                {['Administrative', 'Fire Intelligence', 'Environmental', 'Climate'].map((cat) => {
+                  const catDatasets = filteredDatasets.filter((d) => d.category === cat)
                   if (catDatasets.length === 0) return null
-                  
+
                   return (
-                    <div key={cat} className="space-y-6">
-                      <div className="flex items-center gap-4">
-                         <div className={`h-6 w-1.5 rounded-full ${cat === 'Fire Intelligence' ? 'bg-orange-500' : 'bg-primary'}`}></div>
-                         <span className="text-[12px] font-black uppercase tracking-[0.4em] text-zinc-400">{cat}</span>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {catDatasets.map(dataset => (
-                          <DatasetCard 
-                            key={dataset.id} 
-                            dataset={dataset} 
+                    <div key={cat} className="space-y-3">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 border-b border-zinc-200 pb-1.5">
+                        {cat === 'Fire Intelligence' ? 'Fire & Burned Area Data' : cat}
+                      </h3>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {catDatasets.map((dataset) => (
+                          <DatasetCard
+                            key={dataset.id}
+                            dataset={dataset}
                             onDownload={handleDownload}
                             downloading={downloading === dataset.id}
                             completed={completed === dataset.id}
@@ -207,14 +200,14 @@ export function DataPortal({ children }: { children: React.ReactElement }) {
             </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="history" className="flex-1 m-0 min-h-0 overflow-hidden">
+          <TabsContent value="history" className="flex-1 m-0 min-h-0 overflow-hidden bg-zinc-50/50">
             <ScrollArea className="h-full">
-              <div className="p-6 md:p-8">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {filteredHistory.map(dataset => (
-                    <DatasetCard 
-                      key={dataset.id} 
-                      dataset={dataset} 
+              <div className="p-5 sm:p-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {filteredHistory.map((dataset) => (
+                    <DatasetCard
+                      key={dataset.id}
+                      dataset={dataset}
                       onDownload={handleDownload}
                       downloading={downloading === dataset.id}
                       completed={completed === dataset.id}
@@ -226,75 +219,103 @@ export function DataPortal({ children }: { children: React.ReactElement }) {
           </TabsContent>
         </Tabs>
 
-        <div className="p-6 bg-white border-t border-zinc-200 flex items-center justify-between shadow-[0_-4px_20px_rgba(0,0,0,0.03)] z-20">
-           <div className="flex flex-col gap-1.5">
-              <div className="flex items-center gap-3">
-                 <div className="h-2.5 w-2.5 rounded-full bg-primary animate-pulse shadow-[0_0_10px_rgba(35,88,35,0.4)]"></div>
-                 <span className="text-[10px] font-black text-zinc-600 uppercase tracking-[0.1em]">Verified Integrity</span>
-              </div>
-              <p className="text-[10px] text-zinc-400 font-bold tracking-tight">Support: <span className="text-primary">geospatial@zingsa.ac.zw</span></p>
-           </div>
-           <Button 
-            variant="default" 
-            size="sm" 
-            onClick={() => window.open('mailto:geospatial@zingsa.ac.zw?subject=Custom Data Export Request')}
-            className="h-9 bg-primary hover:bg-primary/90 text-white font-black text-[10px] uppercase tracking-widest px-6 rounded-xl shadow-lg shadow-primary/20 transition-all active:scale-95"
-           >
-             Custom Clipping
-           </Button>
+        <div className="px-6 py-3.5 bg-white border-t border-zinc-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="text-xs text-zinc-500">
+            Data support:{" "}
+            <a
+              href="mailto:geospatial@zingsa.ac.zw"
+              className="font-medium text-primary hover:underline"
+            >
+              geospatial@zingsa.ac.zw
+            </a>
+          </div>
+          <Button
+            variant="default"
+            size="sm"
+            onClick={() =>
+              window.open('mailto:geospatial@zingsa.ac.zw?subject=Custom Data Export Request')
+            }
+            className="h-8 bg-primary hover:bg-primary/90 text-white font-semibold text-xs px-4 rounded-md"
+          >
+            Request Custom Export
+          </Button>
         </div>
       </DialogContent>
     </Dialog>
   )
 }
 
-function DatasetCard({ dataset, onDownload, downloading, completed }: { 
-  dataset: Dataset, 
-  onDownload: (d: Dataset) => void,
-  downloading: boolean,
+function DatasetCard({
+  dataset,
+  onDownload,
+  downloading,
+  completed,
+}: {
+  dataset: Dataset
+  onDownload: (d: Dataset) => void
+  downloading: boolean
   completed: boolean
 }) {
-  const Icon = dataset.category === 'Fire Intelligence' ? Flame : 
-               dataset.category === 'Environmental' ? TreePine :
-               dataset.category === 'Climate' ? ThermometerSun : 
-               MapIcon
+  const Icon =
+    dataset.category === 'Fire Intelligence'
+      ? Flame
+      : dataset.category === 'Environmental'
+      ? TreePine
+      : dataset.category === 'Climate'
+      ? ThermometerSun
+      : MapIcon
 
   return (
-    <div className="group relative bg-zinc-50/40 border border-zinc-100 rounded-2xl p-5 transition-all hover:bg-white hover:shadow-xl hover:shadow-primary/5 hover:border-primary/20">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex items-start gap-4">
-          <div className="h-11 w-11 rounded-xl flex items-center justify-center shrink-0 shadow-sm bg-orange-50 border border-orange-100 text-orange-500 transition-all group-hover:scale-110 group-hover:shadow-orange-500/10">
-            <Icon className="h-5 w-5" />
-          </div>
-          <div className="space-y-1">
-            <h4 className="text-sm font-bold text-zinc-900 group-hover:text-primary transition-colors">{dataset.name}</h4>
-            <p className="text-[11px] text-zinc-500 leading-snug font-medium line-clamp-2">{dataset.description}</p>
-            <div className="flex items-center gap-3 mt-4">
-              <Badge variant="outline" className="bg-white border-zinc-200 text-zinc-500 text-[9px] font-black tracking-widest uppercase rounded-lg h-5 px-2 group-hover:border-primary/30">
-                {dataset.format}
+    <div className="bg-white border border-zinc-300 rounded-md p-3.5 shadow-2xs hover:border-zinc-400 transition-colors flex items-start justify-between gap-3">
+      <div className="flex items-start gap-3 min-w-0">
+        <div className="h-8 w-8 rounded-md flex items-center justify-center shrink-0 bg-zinc-50 border border-zinc-200 text-primary mt-0.5">
+          <Icon className="h-4 w-4" />
+        </div>
+        <div className="min-w-0">
+          <h4 className="text-xs font-semibold text-zinc-900 truncate">{dataset.name}</h4>
+          <p className="text-[11px] text-zinc-500 leading-snug mt-0.5 line-clamp-2">
+            {dataset.description}
+          </p>
+          <div className="flex items-center gap-2 mt-2">
+            <Badge
+              variant="outline"
+              className="bg-zinc-50 border-zinc-300 text-zinc-700 text-[10px] font-medium h-5 px-1.5"
+            >
+              {dataset.format}
+            </Badge>
+            <span className="text-[11px] text-zinc-500 tabular-nums">{dataset.size}</span>
+            {dataset.type === 'gee' && (
+              <Badge
+                variant="outline"
+                className="bg-orange-50 border-orange-300 text-orange-700 text-[10px] font-medium h-5 px-1.5"
+              >
+                On Request
               </Badge>
-              <span className="text-[10px] text-zinc-400 font-bold tracking-tight">{dataset.size}</span>
-              {dataset.type === 'gee' && (
-                <Badge className="bg-orange-500 text-white border-none text-[8px] font-black h-4 px-1.5 uppercase tracking-tighter">SATELLITE API</Badge>
-              )}
-            </div>
+            )}
           </div>
         </div>
-        
-        <Button 
-          variant="ghost" 
-          size="icon" 
-          disabled={downloading}
-          onClick={() => onDownload(dataset)}
-          className={`h-10 w-10 rounded-xl transition-all shadow-sm ${
-            completed 
-              ? 'bg-primary/10 text-primary border-primary/30' 
-              : 'bg-white text-zinc-600 hover:bg-primary hover:text-white border-zinc-200 hover:border-primary/30'
-          } border active:scale-90`}
-        >
-          {downloading ? <Loader2 className="h-4 w-4 animate-spin text-primary" /> : completed ? <CheckCircle2 className="h-4 w-4" /> : <Download className="h-4 w-4" />}
-        </Button>
       </div>
+
+      <Button
+        variant="outline"
+        size="icon"
+        disabled={downloading}
+        onClick={() => onDownload(dataset)}
+        title={`Download ${dataset.name}`}
+        className={
+          completed
+            ? 'h-8 w-8 shrink-0 bg-emerald-50 text-primary border-primary/40'
+            : 'h-8 w-8 shrink-0 bg-white text-zinc-700 hover:bg-primary hover:text-white hover:border-primary border-zinc-300'
+        }
+      >
+        {downloading ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+        ) : completed ? (
+          <CheckCircle2 className="h-3.5 w-3.5" />
+        ) : (
+          <Download className="h-3.5 w-3.5" />
+        )}
+      </Button>
     </div>
   )
 }

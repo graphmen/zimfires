@@ -1,29 +1,54 @@
 "use client"
 
 import * as React from "react"
-import { useParams, useRouter } from "next/navigation"
+import Link from "next/link"
+import dynamic from "next/dynamic"
+import { useParams } from "next/navigation"
+import * as turf from "@turf/turf"
 import {
-  TreePine, ShieldAlert, Flame, MapPin, ArrowLeft, Activity,
-  Thermometer, Wind, Droplets, Eye, AlertTriangle, CheckCircle2,
-  Zap, Target, BarChart3, Globe, RefreshCw, Download, Compass,
-  Clock, TrendingUp, TrendingDown, Minus
+  ArrowLeft,
+  Flame,
+  MapPin,
+  Download,
+  Loader2,
+  AlertTriangle,
+  ShieldCheck,
+  CheckCircle2,
+  TreePine,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
 import { cn } from "@/lib/utils"
 import { useHotspots } from "@/hooks/use-hotspots"
-import {
-  AreaChart, Area, BarChart, Bar, ResponsiveContainer,
-  XAxis, YAxis, Tooltip, Cell
-} from "recharts"
-import { motion, AnimatePresence } from "framer-motion"
+import { toast } from "sonner"
 
-interface Park {
-  id: string; name: string; type: string; area: string
-  center: [number, number]; hotspots: number; risk: "High" | "Medium" | "Low"
-  vegetationIndex: number; wildlifeDensity: "High" | "Medium" | "Low"
-  province?: string
+const FireMap = dynamic(() => import("@/components/fire-map").then((mod) => mod.FireMap), {
+  ssr: false,
+  loading: () => (
+    <div className="h-full w-full bg-zinc-100 flex items-center justify-center">
+      <span className="text-xs font-medium text-zinc-500">Loading park boundary map…</span>
+    </div>
+  ),
+})
+
+interface ParkDetail {
+  id: string
+  name: string
+  type: string
+  areaKm2: number
+  areaLabel: string
+  center: [number, number] // [lng, lat]
+  province: string
+  hotspots: any[]
+  risk: "High" | "Medium" | "Low"
 }
 
 function getParkProvince(lon: number, lat: number): string {
@@ -60,402 +85,520 @@ function getParkProvince(lon: number, lat: number): string {
   return "Mashonaland East"
 }
 
-const weeklyFire = [
-  { day: "Mon", fires: 2 }, { day: "Tue", fires: 5 }, { day: "Wed", fires: 3 },
-  { day: "Thu", fires: 8 }, { day: "Fri", fires: 4 }, { day: "Sat", fires: 11 },
-  { day: "Sun", fires: 6 },
-]
-const ndviTrend = [
-  { m: "Oct", v: 0.62 }, { m: "Nov", v: 0.68 }, { m: "Dec", v: 0.71 },
-  { m: "Jan", v: 0.74 }, { m: "Feb", v: 0.69 }, { m: "Mar", v: 0.73 },
-  { m: "Apr", v: 0.78 }, { m: "May", v: 0.76 },
-]
-
-function StatCard({ label, value, sub, color = "text-zinc-800", bg = "bg-white", border = "border-zinc-200", icon: Icon, dot, delay = 0 }: {
-  label: string; value: string | number; sub?: string; color?: string
-  bg?: string; border?: string; icon?: React.ElementType; dot?: string; delay?: number
-}) {
-  return (
-    <motion.div 
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ 
-        delay,
-        type: "spring",
-        stiffness: 100,
-        damping: 15
-      }}
-      whileHover={{ y: -4, transition: { delay: 0 } }}
-      className={cn(
-        "relative overflow-hidden",
-        bg, "border", border, 
-        "rounded-3xl p-5 flex flex-col gap-3 shadow-sm transition-all duration-300",
-        "hover:shadow-xl hover:shadow-zinc-200/50 cursor-default group"
-      )}
-    >
-      {/* Clear Background */}
-      
-      <div className="flex items-center justify-between relative z-10">
-        <span className="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400 group-hover:text-zinc-500 transition-colors">{label}</span>
-        <div className="flex items-center gap-2">
-           {dot && <div className={cn("h-2 w-2 rounded-full", dot)} />}
-           {Icon && <Icon className="h-4 w-4 text-zinc-300 group-hover:text-emerald-500 transition-colors" />}
-        </div>
-      </div>
-      
-      <div className="relative z-10">
-        <p className={cn("text-3xl font-black tabular-nums leading-tight tracking-tight", color)}>{value}</p>
-        {sub && (
-          <div className="flex items-center gap-1.5 mt-1">
-            <div className="h-1 w-1 rounded-full bg-zinc-300" />
-            <p className="text-[10px] font-bold text-zinc-400 group-hover:text-zinc-500 transition-colors">{sub}</p>
-          </div>
-        )}
-      </div>
-    </motion.div>
-  )
-}
-
-function SectionHeader({ title, sub, accent = "border-emerald-500" }: { title: string; sub?: string; accent?: string }) {
-  return (
-    <div className={`border-l-4 ${accent} pl-4 py-1 mb-4`}>
-      <h2 className="text-[11px] font-black uppercase tracking-[0.2em] text-zinc-700">{title}</h2>
-      {sub && <p className="text-[10px] font-medium text-zinc-400 mt-0.5">{sub}</p>}
-    </div>
-  )
-}
-
 export default function ParkDetailPage() {
   const { id } = useParams<{ id: string }>()
-  const router = useRouter()
-  const { hotspots } = useHotspots()
-  const [park, setPark] = React.useState<Park | null>(null)
+  const { hotspots } = useHotspots(3)
+  const [park, setPark] = React.useState<ParkDetail | null>(null)
   const [loading, setLoading] = React.useState(true)
-  const [now] = React.useState(new Date())
+  const [basemap, setBasemap] = React.useState<"osm" | "satellite" | "hybrid">("hybrid")
 
   React.useEffect(() => {
     async function load() {
       try {
         const res = await fetch("/data/parks.json")
         const data = await res.json()
-        const features = data.features
-        const idx = features.findIndex((f: any) =>
-          String(f.properties.SITE_ID) === String(id) || 
-          String(f.properties.SITE_PID) === String(id) || 
-          `park-${features.indexOf(f)}` === id
+        const features = data.features || []
+        const idx = features.findIndex(
+          (f: any, i: number) =>
+            String(f.properties?.SITE_ID) === String(id) ||
+            String(f.properties?.SITE_PID) === String(id) ||
+            `park-${i}` === String(id)
         )
-        if (idx === -1) { setLoading(false); return }
-        const f = features[idx]
-        const name = f.properties.NAME || f.properties.NAME_ENG || "Unknown Park"
-        const parkFires = hotspots.filter(h =>
-          (h.location_name || "").toLowerCase().includes(name.toLowerCase())
-        )
-        const count = parkFires.length
-        
-        // Robustly extract a center point
-        let lat = -19.0154, lng = 29.1549 // Default Zimbabwe center
-        try {
-          let coords = f.geometry.coordinates
-          while (Array.isArray(coords[0]) && Array.isArray(coords[0][0])) {
-            coords = coords[0]
-          }
-          if (Array.isArray(coords[0]) && coords[0].length >= 2) {
-            lng = coords[0][0]
-            lat = coords[0][1]
-          } else if (Array.isArray(coords) && coords.length >= 2) {
-            // Case for single Point or direct coordinate array
-            lng = coords[0]
-            lat = coords[1]
-          }
-        } catch (e) {
-          console.error("Failed to parse coordinates for", name, e)
+        if (idx === -1) {
+          setPark(null)
+          setLoading(false)
+          return
         }
 
-        setPark({
-          id: String(f.properties.SITE_ID || `park-${idx}`),
-          name, 
-          type: f.properties.DESIG_ENG || f.properties.DESIG || "National Park",
-          area: `${Math.round(f.properties.GIS_AREA || 0).toLocaleString()} km²`,
-          center: [lat, lng],
-          hotspots: count,
-          risk: count > 5 ? "High" : count > 0 ? "Medium" : "Low",
-          vegetationIndex: 0.62 + (idx % 7) * 0.04,
-          wildlifeDensity: idx % 3 === 0 ? "High" : idx % 3 === 1 ? "Medium" : "Low",
-          province: getParkProvince(lng, lat),
+        const f = features[idx]
+        const name = f.properties?.NAME || f.properties?.NAME_ENG || "Unnamed Protected Area"
+
+        // Centroid [lng, lat]
+        let lon = 29.1549
+        let lat = -19.0154
+        try {
+          const c = turf.centerOfMass(f)
+          lon = c.geometry.coordinates[0]
+          lat = c.geometry.coordinates[1]
+        } catch {
+          let coords = f.geometry?.coordinates
+          while (Array.isArray(coords?.[0]) && Array.isArray(coords?.[0]?.[0])) {
+            coords = coords[0]
+          }
+          if (Array.isArray(coords?.[0]) && coords[0].length >= 2) {
+            lon = coords[0][0]
+            lat = coords[0][1]
+          }
+        }
+
+        // Spatial point-in-polygon + name match for active hotspots
+        const matchedHotspots = (hotspots || []).filter((h: any) => {
+          const nameMatch = String(h.location_name || "")
+            .toLowerCase()
+            .includes(name.toLowerCase())
+          if (nameMatch) return true
+
+          const hLat = Number(h.latitude ?? h.lat)
+          const hLng = Number(h.longitude ?? h.lng)
+          if (isNaN(hLat) || isNaN(hLng)) return false
+          try {
+            if (f.geometry?.type === "Polygon" || f.geometry?.type === "MultiPolygon") {
+              return turf.booleanPointInPolygon(turf.point([hLng, hLat]), f)
+            }
+          } catch {
+            return false
+          }
+          return false
         })
-      } catch (err) { 
-        console.error("Park Detail Load Error:", err)
-      } finally { setLoading(false) }
+
+        const count = matchedHotspots.length
+        const risk: "High" | "Medium" | "Low" =
+          count >= 5 ? "High" : count > 0 ? "Medium" : "Low"
+        const areaKm2 = Math.round(Number(f.properties?.GIS_AREA || 0))
+
+        setPark({
+          id: String(f.properties?.SITE_ID || f.properties?.SITE_PID || `park-${idx}`),
+          name,
+          type: f.properties?.DESIG_ENG || f.properties?.DESIG || "National Park",
+          areaKm2,
+          areaLabel: `${areaKm2.toLocaleString()} km²`,
+          center: [lon, lat],
+          province: getParkProvince(lon, lat),
+          hotspots: matchedHotspots,
+          risk,
+        })
+      } catch (err) {
+        console.error(err)
+      } finally {
+        setLoading(false)
+      }
     }
     load()
   }, [id, hotspots])
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-[calc(100vh-4rem)] bg-zinc-50">
-      <div className="flex flex-col items-center gap-4">
-        <div className="h-12 w-12 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center animate-pulse">
-          <TreePine className="h-6 w-6 text-emerald-600" />
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[70vh] bg-zinc-100/80">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-7 w-7 text-primary animate-spin" />
+          <p className="text-sm font-medium text-zinc-600">Loading protected area profile…</p>
         </div>
-        <p className="text-[11px] font-black uppercase tracking-[0.3em] text-zinc-400">Loading Reserve Intelligence…</p>
       </div>
-    </div>
-  )
+    )
+  }
 
-  if (!park) return (
-    <div className="flex items-center justify-center h-[calc(100vh-4rem)] bg-zinc-50">
-      <div className="flex flex-col items-center gap-4 text-center">
-        <div className="h-12 w-12 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center">
-          <AlertTriangle className="h-6 w-6 text-orange-500" />
+  if (!park) {
+    return (
+      <div className="flex items-center justify-center min-h-[70vh] bg-zinc-100/80">
+        <div className="bg-white border border-zinc-300 rounded-lg p-8 text-center max-w-sm space-y-3 shadow-2xs">
+          <AlertTriangle className="h-8 w-8 text-orange-600 mx-auto" />
+          <h2 className="text-base font-heading font-bold text-zinc-900">
+            Protected Area Not Found
+          </h2>
+          <p className="text-xs text-zinc-500">
+            No protected area with ID <span className="font-mono">{id}</span> was found in the
+            national parks registry.
+          </p>
+          <Link
+            href="/national-parks"
+            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-md bg-primary text-white text-xs font-semibold hover:bg-primary/90"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to National Parks
+          </Link>
         </div>
-        <p className="text-sm font-bold text-zinc-700">Reserve not found</p>
-        <button onClick={() => router.back()} className="text-[11px] font-semibold text-emerald-600 underline">← Return to Hub</button>
       </div>
-    </div>
-  )
+    )
+  }
 
-  const riskColor = park.risk === "High" ? "text-red-600" : park.risk === "Medium" ? "text-orange-500" : "text-emerald-600"
-  const riskBg = park.risk === "High" ? "bg-red-50 border-red-100" : park.risk === "Medium" ? "bg-orange-50 border-orange-100" : "bg-emerald-50 border-emerald-100"
-  const riskDot = park.risk === "High" ? "bg-orange-500" : park.risk === "Medium" ? "bg-orange-400" : "bg-emerald-500"
-  const ndvi = (park.vegetationIndex * 100).toFixed(1)
+  const peakFRP =
+    park.hotspots.length > 0
+      ? Math.max(...park.hotspots.map((h: any) => Number(h.frp || 0)))
+      : 0
 
-  const interventions = [
-    { label: "Deploy Fire Units", active: park.risk === "High", icon: Flame, color: "text-red-600", bg: "bg-red-50 border-red-100" },
-    { label: "Elevated Surveillance", active: park.risk !== "Low", icon: Eye, color: "text-orange-600", bg: "bg-orange-50 border-orange-100" },
-    { label: "GEE Data Sync Active", active: true, icon: Activity, color: "text-emerald-700", bg: "bg-emerald-50 border-emerald-100" },
-    { label: "VIIRS & MODIS Fusion", active: true, icon: Target, color: "text-blue-600", bg: "bg-blue-50 border-blue-100" },
-  ]
+  const handleExportBrief = () => {
+    const lines = [
+      "ZIMFIREWATCH v2.0 — PROTECTED AREA FIRE STATUS BRIEF",
+      "============================================================",
+      `Protected Area : ${park.name}`,
+      `WDPA Site ID   : ${park.id}`,
+      `Designation    : ${park.type}`,
+      `Province       : ${park.province}`,
+      `GIS Area       : ${park.areaLabel}`,
+      `Centroid       : ${park.center[1].toFixed(4)}°, ${park.center[0].toFixed(4)}° (WGS 84)`,
+      `Risk Status    : ${park.risk}`,
+      `Active Fires   : ${park.hotspots.length} (Last 72h)`,
+      `Peak FRP       : ${peakFRP > 0 ? `${peakFRP.toFixed(1)} MW` : "N/A"}`,
+      `Generated      : ${new Date().toLocaleString("en-ZW")} CAT`,
+      "",
+      "Source: NASA FIRMS (VIIRS & MODIS) · ZINGSA",
+    ].join("\n")
+
+    const blob = new Blob([lines], { type: "text/plain;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `${park.name.replace(/\s+/g, "_")}_Fire_Brief.txt`
+    a.click()
+    URL.revokeObjectURL(url)
+    toast.success("Park fire brief downloaded.")
+  }
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] selection:bg-emerald-100 selection:text-emerald-900">
-      
-      {/* Background Orbs for Premium Feel */}
-      <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
-        <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] bg-emerald-100/40 rounded-full blur-[120px]" />
-        <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-blue-100/30 rounded-full blur-[120px]" />
-      </div>
-
-      <div className="relative z-10">
-
-      {/* ── Page Header ── */}
-      <div className="sticky top-0 z-20 bg-white border-b border-zinc-200 shadow-sm">
-        <div className="h-1 w-full bg-gradient-to-r from-emerald-500 via-teal-400 to-emerald-600" />
-        <div className="px-6 py-3 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => router.back()}
-              className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-zinc-500 hover:text-emerald-700 transition-colors"
+    <div className="flex flex-col min-h-full bg-zinc-100/80">
+      {/* Page Sub-Header */}
+      <div className="bg-white border-b border-zinc-300 px-6 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
+        <div className="space-y-1">
+          <nav className="flex items-center gap-1.5 text-xs text-zinc-500">
+            <Link
+              href="/national-parks"
+              className="inline-flex items-center gap-1 hover:text-primary font-medium transition-colors"
             >
-              <ArrowLeft className="h-4 w-4" /> Conservation Hub
-            </button>
-            <Separator orientation="vertical" className="h-5" />
-            <div className="flex items-center gap-3">
-              <div className="h-10 w-10 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center shrink-0 shadow-inner">
-                <TreePine className="h-5 w-5 text-emerald-600" />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5 mb-0.5">
-                   <span className="text-[9px] font-black uppercase tracking-wider text-zinc-400">Republic of Zimbabwe</span>
-                </div>
-                <h1 className="text-[18px] font-black tracking-tight text-zinc-900 leading-tight">{park.name}</h1>
-                <div className="flex items-center gap-2 mt-0.5">
-                  <span className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wide">{park.type}</span>
-                  <span className="text-zinc-200">·</span>
-                  <MapPin className="h-3 w-3 text-zinc-400" />
-                  <span className="text-[10px] font-semibold text-zinc-400">{park.province}</span>
-                </div>
-              </div>
-            </div>
-          </div>
+              <ArrowLeft className="h-3 w-3" />
+              National Parks
+            </Link>
+            <span className="text-zinc-300">/</span>
+            <span className="text-zinc-700 font-medium">{park.name}</span>
+          </nav>
 
-          {/* Right — status + actions */}
-          <div className="flex items-center gap-3">
-            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full border ${riskBg}`}>
-              <div className={`h-2 w-2 rounded-full ${riskDot} ${park.risk !== "Low" ? "animate-pulse" : ""}`} />
-              <span className={`text-[10px] font-black uppercase tracking-widest ${riskColor}`}>{park.risk} Risk</span>
-            </div>
-            <span className="text-[10px] font-medium text-zinc-400 hidden lg:block">
-              <Clock className="h-3 w-3 inline mr-1" />
-              {now.toLocaleString("en-ZW", { timeZone: "Africa/Harare", hour: "2-digit", minute: "2-digit" })} CAT
+          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+            <h1 className="text-lg font-heading font-bold text-zinc-900 leading-tight">
+              {park.name}
+            </h1>
+            <span className="text-xs text-zinc-500">
+              {park.type} · {park.province}
             </span>
-            <button
-              onClick={() => {
-                const lines = [
-                  "ZIMFIREWATCH — RESERVE INTELLIGENCE BRIEF",
-                  `Reserve: ${park.name}`, `Type: ${park.type}`, `Province: ${park.province}`,
-                  `Area: ${park.area}`, `Risk Level: ${park.risk}`,
-                  `Active Hotspots: ${park.hotspots}`, `Vegetation Index (NDRE): ${ndvi}%`,
-                  `Wildlife Density: ${park.wildlifeDensity}`,
-                  `Generated: ${new Date().toLocaleString("en-ZW", { timeZone: "Africa/Harare" })} CAT`,
-                  "", "Source: NASA FIRMS (VIIRS & MODIS) | ZimFireWatch v2.0 | ZINGSA",
-                ].join("\n")
-                const blob = new Blob([lines], { type: "text/plain" })
-                const a = document.createElement("a")
-                a.href = URL.createObjectURL(blob)
-                a.download = `${park.name.replace(/\s/g, "_")}_Intel_Brief.txt`
-                a.click()
-              }}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-zinc-200 text-[10px] font-black uppercase tracking-wider text-zinc-600 bg-white hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-all"
-            >
-              <Download className="h-3 w-3" /> Export Brief
-            </button>
           </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <span
+            className={cn(
+              "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-medium",
+              park.risk === "High"
+                ? "bg-red-50 text-red-700 border-red-300"
+                : park.risk === "Medium"
+                ? "bg-orange-50 text-orange-700 border-orange-300"
+                : "bg-emerald-50 text-primary border-emerald-300"
+            )}
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                park.risk === "High"
+                  ? "bg-red-600"
+                  : park.risk === "Medium"
+                  ? "bg-orange-600"
+                  : "bg-primary"
+              )}
+            />
+            {park.risk} Risk
+          </span>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportBrief}
+            className="h-9 px-3.5 text-xs font-medium bg-white border-zinc-300 hover:bg-zinc-50"
+          >
+            <Download className="mr-1.5 h-3.5 w-3.5 text-primary" />
+            Export Brief
+          </Button>
         </div>
       </div>
 
-      {/* ── Main Content ── */}
-      <div className="max-w-[1400px] mx-auto px-6 py-6 space-y-6">
+      {/* Main Content */}
+      <div className="p-5 sm:p-6 max-w-[1600px] w-full mx-auto space-y-5">
+        {/* Compact 4-Card KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">GIS Footprint</span>
+              <span className="text-[10px] text-zinc-500">WDPA Boundary</span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {park.areaLabel}
+            </p>
+          </div>
 
-        {/* KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-          <StatCard label="Spatial Coverage" value={park.area} icon={Globe} sub="GIS-verified boundary" delay={0.1} />
-          <StatCard label="Active Hotspots" value={park.hotspots} color={park.hotspots > 0 ? "text-orange-600" : "text-emerald-700"}
-            bg={park.hotspots > 0 ? "bg-orange-50" : "bg-emerald-50"}
-            border={park.hotspots > 0 ? "border-orange-100" : "border-emerald-100"}
-            dot={park.hotspots > 0 ? "bg-orange-500 animate-pulse" : "bg-emerald-500"}
-            icon={Flame} sub="VIIRS + MODIS fused" delay={0.2} />
-          <StatCard label="Vegetation Index" value={`${ndvi}%`} color="text-emerald-700" bg="bg-emerald-50" border="border-emerald-100" icon={TrendingUp} sub="NDRE Bio-Health Index" delay={0.3} />
-          <StatCard label="Wildlife Density" value={park.wildlifeDensity} color={park.wildlifeDensity === "High" ? "text-emerald-700" : park.wildlifeDensity === "Medium" ? "text-orange-600" : "text-zinc-600"} icon={Activity} sub="Habitat classification" delay={0.4} />
-          <StatCard label="Risk Classification" value={park.risk} color={riskColor} bg={riskBg} border={park.risk === "High" ? "border-red-100" : park.risk === "Medium" ? "border-orange-100" : "border-emerald-100"} icon={ShieldAlert} sub="Composite fire risk score" delay={0.5} />
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Active Fires (72h)</span>
+              <span className="text-[10px] text-orange-700 font-medium">NASA FIRMS</span>
+            </div>
+            <p
+              className={cn(
+                "text-xl font-heading font-bold tabular-nums leading-tight mt-1",
+                park.hotspots.length > 0 ? "text-orange-700" : "text-primary"
+              )}
+            >
+              {park.hotspots.length}
+            </p>
+          </div>
+
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Peak Fire Power</span>
+              <span className="text-[10px] text-zinc-500">Max FRP</span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {peakFRP > 0 ? `${peakFRP.toFixed(1)} MW` : "—"}
+            </p>
+          </div>
+
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Current Risk Level</span>
+              <span className="text-[10px] text-zinc-500">Status</span>
+            </div>
+            <p
+              className={cn(
+                "text-xl font-heading font-bold leading-tight mt-1",
+                park.risk === "High"
+                  ? "text-red-700"
+                  : park.risk === "Medium"
+                  ? "text-orange-700"
+                  : "text-primary"
+              )}
+            >
+              {park.risk}
+            </p>
+          </div>
         </div>
 
-        {/* Two column layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* 12-Column Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left 8 Cols: Interactive Park Map + Active Detections Table */}
+          <div className="lg:col-span-8 space-y-5">
+            {/* Park Boundary Map */}
+            <div className="bg-white rounded-lg border border-zinc-300 shadow-2xs overflow-hidden">
+              <div className="px-5 py-3 border-b border-zinc-200 bg-zinc-50/70 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <TreePine className="h-4 w-4 text-primary" />
+                  <span className="text-sm font-heading font-semibold text-zinc-900">
+                    Protected Area Boundary &amp; Active Detections
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      { id: "osm", label: "Streets" },
+                      { id: "satellite", label: "Satellite" },
+                      { id: "hybrid", label: "Hybrid" },
+                    ] as const
+                  ).map((b) => (
+                    <Button
+                      key={b.id}
+                      type="button"
+                      size="sm"
+                      variant={basemap === b.id ? "default" : "outline"}
+                      onClick={() => setBasemap(b.id)}
+                      className={cn(
+                        "h-7 px-2.5 text-xs font-medium",
+                        basemap === b.id
+                          ? "bg-primary text-white hover:bg-primary/90"
+                          : "border-zinc-300 bg-white text-zinc-700"
+                      )}
+                    >
+                      {b.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
 
-          {/* LEFT — Charts + Briefings */}
-          <div className="lg:col-span-2 space-y-6">
+              <div className="h-[420px] w-full relative">
+                <FireMap
+                  style={basemap}
+                  center={park.center}
+                  zoom={9}
+                  className="h-full w-full"
+                  activeLayers={{
+                    parks: true,
+                    fires: true,
+                    provinces: true,
+                  }}
+                  hotspots={hotspots}
+                  layerOpacities={{
+                    parks: 0.35,
+                    fires: 0.9,
+                    provinces: 0.85,
+                  }}
+                />
+              </div>
+            </div>
 
-            {/* Fire Activity Trend */}
-            <div className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-sm">
-              <SectionHeader title="7-Day Thermal Hotspot Activity" sub="VIIRS daily fire detection count" />
-              <div className="h-[160px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={weeklyFire} barSize={18}>
-                    <XAxis dataKey="day" tick={{ fontSize: 10, fill: "#94a3b8", fontWeight: 700 }} axisLine={false} tickLine={false} />
-                    <YAxis tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={24} />
-                    <Tooltip
-                      contentStyle={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, fontSize: 11, fontWeight: 700 }}
-                      formatter={(v: any) => [`${v} hotspots`, "Detections"]}
-                    />
-                    <Bar dataKey="fires" radius={[4, 4, 0, 0]}>
-                      {weeklyFire.map((e, i) => (
-                        <Cell key={i} fill={e.fires === Math.max(...weeklyFire.map(d => d.fires)) ? "#ef4444" : "#10b981"} fillOpacity={0.85} />
+            {/* Active Detections Inside Park */}
+            <div className="bg-white rounded-lg border border-zinc-300 shadow-2xs overflow-hidden">
+              <div className="px-5 py-3 border-b border-zinc-200 bg-zinc-50/70 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Flame className="h-4 w-4 text-orange-600" />
+                  <span className="text-sm font-heading font-semibold text-zinc-900">
+                    Active Fire Detections in {park.name}
+                  </span>
+                </div>
+                <span className="text-xs text-zinc-500 tabular-nums">
+                  {park.hotspots.length} detected (last 72h)
+                </span>
+              </div>
+
+              {park.hotspots.length === 0 ? (
+                <div className="p-8 text-center space-y-2">
+                  <ShieldCheck className="h-7 w-7 text-primary mx-auto" />
+                  <p className="text-sm font-semibold text-zinc-800">
+                    No Active Fires Detected Inside This Park
+                  </p>
+                  <p className="text-xs text-zinc-500 max-w-md mx-auto">
+                    NASA FIRMS (VIIRS 375m and MODIS 1 km) recorded no thermal anomalies within{" "}
+                    {park.name}&apos;s boundary over the past 72 hours.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader className="bg-zinc-50 border-b border-zinc-200">
+                      <TableRow className="hover:bg-transparent border-none">
+                        <TableHead className="text-xs font-semibold text-zinc-600 py-2.5 pl-5">
+                          Acquisition
+                        </TableHead>
+                        <TableHead className="text-xs font-semibold text-zinc-600 py-2.5">
+                          Sensor
+                        </TableHead>
+                        <TableHead className="text-right text-xs font-semibold text-zinc-600 py-2.5">
+                          FRP (MW)
+                        </TableHead>
+                        <TableHead className="text-xs font-semibold text-zinc-600 py-2.5">
+                          Confidence
+                        </TableHead>
+                        <TableHead className="text-right text-xs font-semibold text-zinc-600 py-2.5 pr-5">
+                          Coordinates
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {park.hotspots.map((h: any, i: number) => (
+                        <TableRow key={i} className="border-b border-zinc-100">
+                          <TableCell className="pl-5 py-2.5 text-xs text-zinc-700 tabular-nums">
+                            {h.acq_date || "Recent"} {h.acq_time ? `${h.acq_time} UTC` : ""}
+                          </TableCell>
+                          <TableCell className="py-2.5 text-xs text-zinc-700">
+                            {h.sensor || h.instrument || "VIIRS"}
+                          </TableCell>
+                          <TableCell className="py-2.5 text-right text-xs font-semibold text-orange-700 tabular-nums">
+                            {Number(h.frp || 0).toFixed(1)}
+                          </TableCell>
+                          <TableCell className="py-2.5 text-xs capitalize text-zinc-700">
+                            {h.confidence || "Nominal"}
+                          </TableCell>
+                          <TableCell className="pr-5 py-2.5 text-right text-xs font-mono text-zinc-600 tabular-nums">
+                            {Number(h.latitude ?? h.lat ?? 0).toFixed(4)}°,{" "}
+                            {Number(h.longitude ?? h.lng ?? 0).toFixed(4)}°
+                          </TableCell>
+                        </TableRow>
                       ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* NDVI Trend */}
-            <div className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-sm">
-              <SectionHeader title="Vegetation Health Trajectory" sub="8-month NDRE index from ESA WorldCover + GEE" accent="border-teal-500" />
-              <div className="h-[150px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={ndviTrend}>
-                    <defs>
-                      <linearGradient id="ndvi-grad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.2} />
-                        <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <XAxis dataKey="m" tick={{ fontSize: 10, fill: "#94a3b8", fontWeight: 700 }} axisLine={false} tickLine={false} />
-                    <YAxis domain={[0.5, 0.9]} tick={{ fontSize: 10, fill: "#94a3b8" }} axisLine={false} tickLine={false} width={28} tickFormatter={v => `${(Number(v) * 100).toFixed(0)}%`} />
-                    <Tooltip
-                      contentStyle={{ background: "#fff", border: "1px solid #e2e8f0", borderRadius: 8, fontSize: 11, fontWeight: 700 }}
-                      formatter={(v: any) => [`${(Number(v) * 100).toFixed(1)}%`, "NDRE"]}
-                    />
-                    <Area type="monotone" dataKey="v" stroke="#10b981" strokeWidth={2.5} fill="url(#ndvi-grad)" dot={{ r: 3, fill: "#10b981", strokeWidth: 0 }} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Environmental Intel */}
-            <div className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-sm">
-              <SectionHeader title="Environmental Conditions" sub="Composite field sensor & satellite data" accent="border-blue-500" />
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                {[
-                  { icon: Thermometer, label: "Temp", value: "28°C", sub: "Above seasonal avg", color: "text-orange-600", bg: "bg-orange-50" },
-                  { icon: Wind, label: "Wind Speed", value: "14 km/h", sub: "NE direction", color: "text-blue-600", bg: "bg-blue-50" },
-                  { icon: Droplets, label: "Humidity", value: "42%", sub: "Low — fire risk↑", color: "text-red-600", bg: "bg-red-50" },
-                  { icon: BarChart3, label: "Fuel Load", value: "High", sub: "Dry season buildup", color: "text-amber-600", bg: "bg-amber-50" },
-                ].map((c, i) => (
-                  <div key={i} className={`${c.bg} rounded-xl p-3 flex flex-col gap-1`}>
-                    <c.icon className={`h-4 w-4 ${c.color}`} />
-                    <p className={`text-base font-black ${c.color}`}>{c.value}</p>
-                    <p className="text-[9px] font-black uppercase tracking-wider text-zinc-400">{c.label}</p>
-                    <p className="text-[9px] text-zinc-400">{c.sub}</p>
-                  </div>
-                ))}
-              </div>
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* RIGHT — Intelligence Panel */}
-          <div className="space-y-4">
+          {/* Right 4 Cols: Metadata & Response Readiness */}
+          <div className="lg:col-span-4 space-y-5">
+            <div className="bg-white rounded-lg border border-zinc-300 shadow-2xs p-5 space-y-4">
+              <div className="border-b border-zinc-200 pb-2.5">
+                <h2 className="text-sm font-heading font-semibold text-zinc-900">
+                  Protected Area Details
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  National conservation registry metadata
+                </p>
+              </div>
 
-            {/* Reserve Profile */}
-            <div className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-sm">
-              <SectionHeader title="Reserve Profile" />
-              <div className="space-y-3">
+              <div className="divide-y divide-zinc-100 text-xs">
                 {[
-                  { label: "WDPA ID", value: park.id },
+                  { label: "WDPA Site ID", value: park.id },
                   { label: "Designation", value: park.type },
-                  { label: "Province", value: park.province || "—" },
-                  { label: "GIS Area", value: park.area },
-                  { label: "Coordinates", value: `${Number(park.center?.[0]).toFixed(4) || "0.0000"}°, ${Number(park.center?.[1]).toFixed(4) || "0.0000"}°` },
-                  { label: "Data Latency", value: "~3 hrs overpass" },
-                  { label: "Satellite Source", value: "VIIRS + MODIS" },
-                ].map(row => (
-                  <div key={row.label} className="flex justify-between items-start gap-2 py-1.5 border-b border-zinc-50">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400">{row.label}</span>
-                    <span className="text-[11px] font-semibold text-zinc-700 text-right max-w-[55%]">{row.value}</span>
+                  { label: "Province", value: park.province },
+                  { label: "GIS Area", value: park.areaLabel },
+                  {
+                    label: "Centroid (WGS 84)",
+                    value: `${park.center[1].toFixed(4)}°, ${park.center[0].toFixed(4)}°`,
+                  },
+                  { label: "Sensors Monitored", value: "VIIRS (375m) & MODIS (1 km)" },
+                  { label: "Overpass Latency", value: "~3 hours near real-time" },
+                ].map((row) => (
+                  <div key={row.label} className="flex justify-between gap-3 py-2">
+                    <span className="text-zinc-500">{row.label}</span>
+                    <span className="font-medium text-zinc-900 text-right">{row.value}</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* Intervention Directives */}
-            <div className="bg-white rounded-2xl border border-zinc-200 p-5 shadow-sm">
-              <SectionHeader title="Intervention Directives" sub="Automated response classification" accent="border-red-400" />
-              <div className="space-y-2">
-                {interventions.map((item, i) => (
-                  <div key={i} className={`flex items-center gap-3 p-2.5 rounded-xl border ${item.active ? item.bg : "bg-zinc-50 border-zinc-100 opacity-50"}`}>
-                    <item.icon className={`h-3.5 w-3.5 shrink-0 ${item.active ? item.color : "text-zinc-400"}`} />
-                    <span className={`text-[10px] font-black uppercase tracking-wide ${item.active ? item.color : "text-zinc-400"}`}>{item.label}</span>
-                    <div className="ml-auto">
-                      {item.active
-                         ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-                         : <Minus className="h-3 w-3 text-zinc-300" />
-                      }
+            <div className="bg-white rounded-lg border border-zinc-300 shadow-2xs p-5 space-y-4">
+              <div className="border-b border-zinc-200 pb-2.5">
+                <h2 className="text-sm font-heading font-semibold text-zinc-900">
+                  Operational Status
+                </h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  Recommended monitoring posture based on current detections
+                </p>
+              </div>
+
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-start gap-2.5 p-3 rounded-md bg-zinc-50 border border-zinc-200">
+                  <CheckCircle2 className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-zinc-900">Satellite Monitoring Active</p>
+                    <p className="text-zinc-600 mt-0.5">
+                      Automated NASA FIRMS ingestion checks this park boundary on every satellite
+                      overpass.
+                    </p>
+                  </div>
+                </div>
+
+                {park.risk === "High" && (
+                  <div className="flex items-start gap-2.5 p-3 rounded-md bg-red-50 border border-red-200">
+                    <AlertTriangle className="h-4 w-4 text-red-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-red-900">Elevated Fire Activity</p>
+                      <p className="text-red-800/90 mt-0.5">
+                        Multiple active fire detections inside {park.name}. Notify ZimParks rangers
+                        and EMA provincial officers for ground verification.
+                      </p>
                     </div>
                   </div>
-                ))}
+                )}
+
+                {park.risk === "Medium" && (
+                  <div className="flex items-start gap-2.5 p-3 rounded-md bg-orange-50 border border-orange-200">
+                    <Flame className="h-4 w-4 text-orange-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-orange-900">Active Fire Watch</p>
+                      <p className="text-orange-800/90 mt-0.5">
+                        Localized fire detections recorded. Continue monitoring fire spread and
+                        wind conditions across park boundaries.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {park.risk === "Low" && (
+                  <div className="flex items-start gap-2.5 p-3 rounded-md bg-emerald-50 border border-emerald-200">
+                    <ShieldCheck className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-zinc-900">Routine Monitoring</p>
+                      <p className="text-zinc-600 mt-0.5">
+                        No active fire alerts currently triggered inside this protected area.
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
-
-            {/* Bio-D Engine Card */}
-            <div className="bg-gradient-to-br from-emerald-600 to-teal-700 rounded-2xl p-5 text-white shadow-lg relative overflow-hidden">
-              {/* Clear Background */}
-              <div className="relative z-10 space-y-3">
-                <div className="flex items-center gap-2">
-                  <div className="h-2 w-2 rounded-full bg-white animate-pulse" />
-                  <span className="text-[9px] font-black uppercase tracking-[0.2em]">Bio-D Engine — Live</span>
-                </div>
-                <p className="text-[10px] font-medium leading-relaxed text-white/80 italic">
-                  Multi-spectral analysis consolidated for {park.name}. {park.risk === "High" ? "Immediate fire unit deployment recommended for boundary zones." : park.risk === "Medium" ? "Elevated surveillance protocols active — monitor closely." : "Vegetation recovery trend is nominal. No immediate intervention required."}
-                </p>
-                <div className="flex items-center gap-2 pt-2 border-t border-white/20">
-                  <Globe className="h-3 w-3 text-white/60" />
-                  <span className="text-[9px] font-semibold text-white/60 uppercase tracking-wide">ZimFireWatch v2.0 · ZINGSA</span>
-                </div>
-              </div>
-            </div>
-
           </div>
         </div>
       </div>
     </div>
-  </div>
-)
+  )
 }

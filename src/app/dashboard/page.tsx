@@ -1,43 +1,29 @@
 "use client"
 
 import * as React from "react"
-import { 
-  Flame, 
-  Zap, 
-  TreePine, 
-  Map as MapIcon, 
-  Target, 
-  Calendar,
+import Link from "next/link"
+import {
+  Flame,
+  Map as MapIcon,
   ShieldCheck,
-  AlertTriangle,
-  Activity,
-  ArrowUpRight,
-  ChevronRight,
-  Clock,
-  Globe,
-  Database,
-  Cpu,
   RefreshCw,
   Search,
   ExternalLink,
-  History
+  Database,
+  Loader2,
+  Bell,
 } from "lucide-react"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import dynamic from "next/dynamic"
-const FireMap = dynamic(() => import("@/components/fire-map").then(mod => mod.FireMap), { ssr: false })
-import { AreaChart, DonutChart, BarList } from "@tremor/react"
+import { BarList } from "@tremor/react"
 import { RiskGauge } from "@/components/dashboard/risk-gauge"
-import { ClimateTrends } from "@/components/dashboard/climate-trends"
 import { ReportBuilder } from "@/components/dashboard/report-builder"
 import { useHotspots } from "@/hooks/use-hotspots"
 import { formatDistanceToNow } from "date-fns"
 import { getAlertRules, getTriggeredAlerts } from "@/app/actions/alert-actions"
 import { syncFirmsData } from "@/app/actions/sync-firms"
 import { toast } from "sonner"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { getObservations, getAggregateStats } from "@/app/actions/observation-actions"
 
@@ -49,6 +35,8 @@ export default function DashboardPage() {
   const [recentObs, setRecentObs] = React.useState<any[]>([])
   const [loading, setLoading] = React.useState(true)
   const [isSyncing, setIsSyncing] = React.useState(false)
+  const [searchQuery, setSearchQuery] = React.useState("")
+  const [lastSyncedAt, setLastSyncedAt] = React.useState<Date>(new Date())
 
   const fetchData = React.useCallback(async () => {
     try {
@@ -56,12 +44,13 @@ export default function DashboardPage() {
         getAlertRules(),
         getTriggeredAlerts(),
         getAggregateStats({}),
-        getObservations({ limit: 10 })
+        getObservations({ limit: 15 }),
       ])
-      setAlertRulesCount(rules.filter(r => r.is_active).length)
+      setAlertRulesCount(rules.filter((r) => r.is_active).length)
       setTriggeredAlerts(alerts)
       setLiveStats(stats.stats)
       setRecentObs(obs.data)
+      setLastSyncedAt(new Date())
     } catch (err) {
       console.error("Failed to fetch dashboard data:", err)
     } finally {
@@ -73,53 +62,53 @@ export default function DashboardPage() {
     fetchData()
   }, [fetchData])
 
-  const handleGlobalFeed = async () => {
+  const handleSyncFeed = async () => {
     setIsSyncing(true)
-    toast.promise(
-      syncFirmsData(),
-      {
-        loading: 'Connecting to global satellite feed clusters...',
-        success: (result) => {
-          setIsSyncing(false)
-          fetchData() // Refresh dashboard stats
-          return result.success 
-            ? `Global feed synchronized: ${result.processed} live records ingested.`
-            : `Sync complete: No new detections in current area.`
-        },
-        error: (err) => {
-          setIsSyncing(false)
-          return `Link establishment failed: ${err.message}`
-        },
-      }
-    )
+    toast.promise(syncFirmsData(), {
+      loading: "Synchronizing NASA FIRMS observations…",
+      success: (result) => {
+        setIsSyncing(false)
+        fetchData()
+        return result.success
+          ? `NASA FIRMS synchronized (${result.processed} records processed).`
+          : "Sync complete: no new detections in the current window."
+      },
+      error: (err) => {
+        setIsSyncing(false)
+        return `Synchronization failed: ${err.message}`
+      },
+    })
   }
 
-  // Calculate Risk Score (0-100)
+  // Calculate composite Risk Score (0-100)
   const riskScore = React.useMemo(() => {
     if (hotspots.length === 0) return 5
-    const highConf = hotspots.filter(h => h.confidence === 'high').length
-    const score = Math.min(100, (hotspots.length / 2) + (highConf * 2))
+    const highConf = hotspots.filter((h) => h.confidence === "high").length
+    const score = Math.min(100, hotspots.length / 2 + highConf * 2)
     return Math.round(score)
   }, [hotspots])
 
-  const riskLevel = riskScore > 75 ? "extreme" : riskScore > 50 ? "high" : riskScore > 25 ? "moderate" : "low"
-
   const regionalData = React.useMemo(() => {
     const provinces = [
-      "Manicaland", "Mashonaland Central", "Mashonaland East", 
-      "Mashonaland West", "Masvingo", "Matabeleland North", 
-      "Matabeleland South", "Midlands", "Harare", "Bulawayo"
+      "Manicaland",
+      "Mashonaland Central",
+      "Mashonaland East",
+      "Mashonaland West",
+      "Masvingo",
+      "Matabeleland North",
+      "Matabeleland South",
+      "Midlands",
+      "Harare",
+      "Bulawayo",
     ]
-    
+
     const counts: Record<string, number> = {}
-    provinces.forEach(p => counts[p] = 0)
-    
-    hotspots.forEach(h => {
-      let prov = h.province || "Unknown"
+    provinces.forEach((p) => (counts[p] = 0))
+
+    hotspots.forEach((h) => {
+      const prov = h.province || "Unknown"
       if (prov === "Unknown") return
-      
-      // Normalize to match our provinces list
-      const matchedProv = provinces.find(p => p.toLowerCase() === prov.toLowerCase())
+      const matchedProv = provinces.find((p) => p.toLowerCase() === prov.toLowerCase())
       if (matchedProv) {
         counts[matchedProv] += 1
       }
@@ -130,331 +119,352 @@ export default function DashboardPage() {
       .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
   }, [hotspots])
 
-  const confidenceData = React.useMemo(() => {
-    const counts = { high: 0, nominal: 0, low: 0 }
-    hotspots.forEach(h => {
-      if (h.confidence === 'high') counts.high++
-      else if (h.confidence === 'low') counts.low++
-      else counts.nominal++
-    })
-    return [
-      { name: "High", value: counts.high },
-      { name: "Nominal", value: counts.nominal },
-      { name: "Low", value: counts.low },
-    ]
+  const sensorSummary = React.useMemo(() => {
+    const viirs = hotspots.filter((h: any) =>
+      String(h.sensor || h.instrument || "VIIRS").toUpperCase().includes("VIIRS")
+    ).length
+    const modis = Math.max(0, hotspots.length - viirs)
+    const highConf = hotspots.filter((h: any) =>
+      ["high", "h"].includes(String(h.confidence || "").toLowerCase())
+    ).length
+    return { viirs, modis, highConf }
   }, [hotspots])
+
+  const filteredObservations = React.useMemo(() => {
+    if (!searchQuery.trim()) return recentObs
+    const q = searchQuery.toLowerCase()
+    return recentObs.filter(
+      (obs) =>
+        String(obs.id || "").toLowerCase().includes(q) ||
+        String(obs.province || "").toLowerCase().includes(q) ||
+        String(obs.district || "").toLowerCase().includes(q)
+    )
+  }, [recentObs, searchQuery])
 
   if (loading && hotspots.length === 0) {
     return (
-      <div className="flex items-center justify-center h-screen bg-zinc-50">
-        <div className="flex flex-col items-center gap-6">
-          <div className="relative">
-            <div className="h-20 w-20 rounded-2xl bg-primary flex items-center justify-center shadow-2xl animate-pulse">
-               <Flame className="h-10 w-10 text-white fill-white/20" />
-            </div>
-            <div className="absolute -inset-4 bg-emerald-900/10 blur-2xl -z-10 rounded-full" />
-          </div>
-          <div className="space-y-3 text-center">
-             <div className="flex items-center justify-center gap-2">
-               <span className="h-2 w-2 rounded-full bg-primary animate-bounce" />
-               <p className="text-primary font-heading font-black uppercase tracking-[0.3em] text-sm">Initializing Command Center</p>
-             </div>
-             <div className="h-1.5 w-64 bg-zinc-200 rounded-full overflow-hidden border border-zinc-300">
-               <div className="h-full bg-primary animate-progress origin-left" />
-             </div>
-          </div>
+      <div className="flex items-center justify-center min-h-[70vh] bg-zinc-50">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="h-7 w-7 text-primary animate-spin" />
+          <p className="text-sm font-medium text-zinc-600">Loading fire monitoring dashboard…</p>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="flex flex-col min-h-screen bg-zinc-50/50">
-        {/* Action Controls Sub-Header */}
-        <div className="flex-none bg-white border-b border-zinc-200 px-8 py-4 flex items-center justify-between shadow-sm z-30">
-          <div className="flex items-center gap-6">
-            <div className="flex items-center gap-2">
-               <div className="h-2 w-2 rounded-full bg-orange-500 animate-pulse" />
-               <span className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.2em]">Live Tactical Monitoring</span>
-            </div>
-            <Separator orientation="vertical" className="h-4 bg-zinc-200" />
-            <div className="flex items-center gap-4">
-               <div className="flex flex-col">
-                  <span className="text-[8px] font-black text-zinc-400 uppercase tracking-widest">Active Node</span>
-                  <span className="text-[10px] font-bold text-zinc-900">HQ_PRIMARY_HARARE</span>
-               </div>
-               <div className="flex flex-col">
-                  <span className="text-[8px] font-black text-zinc-400 uppercase tracking-widest">Last Sync</span>
-                  <span className="text-[10px] font-bold text-zinc-900">{formatDistanceToNow(new Date())} ago</span>
-               </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-              <div className="hidden md:flex items-center gap-2 px-3 py-1.5 bg-zinc-100 rounded-lg border border-zinc-200">
-                <Globe className="h-3.5 w-3.5 text-primary" />
-                <span className="text-[10px] font-black text-zinc-600 uppercase tracking-widest">FIRMS_LINK: ACTIVE</span>
-              </div>
-             <ReportBuilder />
-              <Button 
-                onClick={handleGlobalFeed}
-                disabled={isSyncing}
-                className="h-9 px-6 bg-orange-500 hover:bg-orange-600 text-white font-black text-[10px] uppercase tracking-widest rounded-lg shadow-lg shadow-orange-900/20 transition-all active:scale-95"
-              >
-                 <RefreshCw className={cn("mr-2 h-3.5 w-3.5", isSyncing && "animate-spin")} /> {isSyncing ? "SYNCING..." : "SYNC SATELLITE FEED"}
-              </Button>
+    <div className="flex flex-col min-h-full bg-zinc-100/80">
+      {/* Page Sub-Header */}
+      <div className="bg-white border-b border-zinc-300 px-6 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
+        <div className="flex items-center gap-4">
+          <div>
+            <h2 className="text-lg font-heading font-bold text-zinc-900 leading-tight">
+              National Fire Operations Dashboard
+            </h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Near real-time NASA FIRMS monitoring · Updated{" "}
+              {formatDistanceToNow(lastSyncedAt, { addSuffix: true })}
+            </p>
           </div>
         </div>
 
-        {/* Main Operational Body */}
-        <div className="flex-1 flex">
-          {/* Main Visualizer Area */}
-          <div className="flex-1 flex flex-col">
-            <ScrollArea className="flex-1">
-              <div className="p-8 space-y-8">
-                {/* Executive Summary List Style */}
-                <div className="bg-white p-6 rounded-3xl border border-zinc-200 shadow-sm flex items-center justify-between">
-                  <div className="flex items-center gap-10">
-                    <div className="flex items-center gap-4 border-l-4 border-primary pl-4">
-                      <div className="flex flex-col">
-                        <span className="text-2xl font-black text-zinc-900 tracking-tighter">{hotspots.length}</span>
-                        <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Events Logged</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4 border-l-4 border-orange-500 pl-4">
-                      <div className="flex flex-col">
-                        <span className="text-2xl font-black text-zinc-900 tracking-tighter">{alertRulesCount}</span>
-                        <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Extreme Alerts</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4 border-l-4 border-orange-500 pl-4">
-                      <div className="flex flex-col">
-                        <span className="text-2xl font-black text-zinc-900 tracking-tighter">
-                          {liveStats?.peakBrightness !== undefined ? `${Number(liveStats.peakBrightness).toFixed(1)}K` : "---"}
-                        </span>
-                        <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Peak Intensity</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4 border-l-4 border-[#2d7a31] pl-4">
-                      <div className="flex flex-col">
-                        <span className="text-2xl font-black text-zinc-900 tracking-tighter">
-                          {liveStats?.estimatedArea ? `${liveStats.estimatedArea} Ha` : "---"}
-                        </span>
-                        <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Total Burned Area</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4 border-l-4 border-zinc-400 pl-4">
-                      <div className="flex flex-col">
-                        <span className="text-2xl font-black text-zinc-900 tracking-tighter">
-                          {liveStats?.avgBrightness !== undefined ? `${Number(liveStats.avgBrightness).toFixed(1)}K` : "---"}
-                        </span>
-                        <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Mean Intensity</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="text-[10px] font-black text-primary uppercase tracking-widest opacity-70">
-                    • 2024 SEASON — TACTICAL INTELLIGENCE
+        <div className="flex items-center gap-2.5">
+          <ReportBuilder />
+          <Button
+            onClick={handleSyncFeed}
+            disabled={isSyncing}
+            size="sm"
+            className="h-9 px-4 bg-orange-600 hover:bg-orange-700 text-white font-semibold text-xs rounded-md"
+          >
+            <RefreshCw className={cn("mr-2 h-3.5 w-3.5", isSyncing && "animate-spin")} />
+            {isSyncing ? "Syncing…" : "Sync NASA FIRMS"}
+          </Button>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="p-5 sm:p-6 space-y-5 max-w-[1600px] w-full mx-auto">
+        {/* Compact Summary KPI Strip */}
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Active Detections</span>
+              <span className="text-[10px] font-medium text-primary">VIIRS &amp; MODIS</span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {hotspotsLoading ? "—" : hotspots.length.toLocaleString()}
+            </p>
+          </div>
+
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Active Alert Rules</span>
+              <span className="text-[10px] font-medium text-orange-700">
+                {triggeredAlerts.length} triggered
+              </span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {alertRulesCount}
+            </p>
+          </div>
+
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Peak Brightness</span>
+              <span className="text-[10px] text-zinc-500">Max Temp</span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {liveStats?.peakBrightness !== undefined
+                ? `${Number(liveStats.peakBrightness).toFixed(1)} K`
+                : "—"}
+            </p>
+          </div>
+
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Est. Burned Area</span>
+              <span className="text-[10px] text-zinc-500">Archive</span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {liveStats?.estimatedArea !== undefined
+                ? `${Number(liveStats.estimatedArea).toLocaleString()} ha`
+                : "—"}
+            </p>
+          </div>
+
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs col-span-2 md:col-span-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Mean Brightness</span>
+              <span className="text-[10px] text-zinc-500">Average</span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {liveStats?.avgBrightness !== undefined
+                ? `${Number(liveStats.avgBrightness).toFixed(1)} K`
+                : "—"}
+            </p>
+          </div>
+        </div>
+
+        {/* Main Grid */}
+        <div className="grid grid-cols-12 gap-5">
+          {/* Left Column: Recent Observations & Provincial Breakdown */}
+          <div className="col-span-12 lg:col-span-8 space-y-5">
+            {/* Recent Observations Table */}
+            <div className="bg-white rounded-lg border border-zinc-300 shadow-2xs overflow-hidden flex flex-col">
+              <div className="px-5 py-3.5 border-b border-zinc-200 flex flex-wrap items-center justify-between gap-3 bg-zinc-50/60">
+                <div className="flex items-center gap-2.5">
+                  <Database className="h-4 w-4 text-primary" />
+                  <div>
+                    <h3 className="text-sm font-heading font-semibold text-zinc-900">
+                      Recent Fire Observations
+                    </h3>
+                    <p className="text-xs text-zinc-500">
+                      Latest satellite detections stored in PostGIS database
+                    </p>
                   </div>
                 </div>
-
-                {/* Primary Intelligence Grid */}
-                <div className="grid grid-cols-12 gap-8">
-                  {/* Left Column: Spatial Distribution */}
-                  <div className="col-span-12 lg:col-span-8 space-y-8">
-                    {/* Intelligence Hub Table Section */}
-                    <div className="bg-white rounded-3xl border border-zinc-200 shadow-xl overflow-hidden flex flex-col h-[700px]">
-                      {/* Table Dark Header */}
-                      <div className="bg-primary text-white p-6 flex items-center justify-between">
-                         <div className="flex items-center gap-4">
-                            <div className="h-10 w-10 rounded-xl bg-white/10 flex items-center justify-center border border-white/5">
-                               <Database className="h-5 w-5 text-white" />
-                            </div>
-                            <div>
-                               <div className="flex items-center gap-2">
-                                  <h3 className="text-sm font-heading font-black uppercase tracking-tight">Archive Intelligence Hub</h3>
-                                  <Badge className="bg-emerald-400 text-primary text-[8px] font-black px-1.5 py-0 border-none">LIVE</Badge>
-                               </div>
-                               <p className="text-[9px] font-black text-white/50 uppercase tracking-[0.2em] mt-1">
-                                  • OP NODE: ZIM-HRE-01 &nbsp; • LATENCY: 124MS
-                               </p>
-                            </div>
-                         </div>
-                         <div className="flex items-center gap-2">
-                            <Button variant="ghost" className="h-8 text-[10px] font-black uppercase tracking-widest text-white/70 hover:text-white hover:bg-white/10">
-                               <ExternalLink className="mr-2 h-3 w-3" /> Export Manifest
-                            </Button>
-                            <Button variant="ghost" className="h-8 text-[10px] font-black uppercase tracking-widest text-white/70 hover:text-white hover:bg-white/10">
-                               <Cpu className="mr-2 h-3 w-3" /> API Access
-                            </Button>
-                         </div>
-                      </div>
-
-                      {/* Tactical Tabs */}
-                      <div className="px-6 py-4 border-b border-zinc-100 flex items-center justify-between bg-zinc-50/50">
-                          <div className="flex items-center gap-2 w-full max-w-md">
-                            <div className="relative flex-1 group">
-                               <Search className="absolute left-3 top-1/2 -tranzinc-y-1/2 h-3 w-3 text-zinc-400 group-focus-within:text-primary" />
-                               <input 
-                                 placeholder="Search by ID, Province, or District..." 
-                                 className="w-full bg-white border border-zinc-200 rounded-lg py-2 pl-9 pr-4 text-[10px] font-bold focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-zinc-300"
-                               />
-                            </div>
-                            <div className="flex items-center gap-1 bg-white border border-zinc-200 rounded-lg p-1">
-                               <Button variant="ghost" className="h-7 text-[9px] font-black uppercase px-4 bg-zinc-100 text-zinc-900">All</Button>
-                               <Button variant="ghost" className="h-7 text-[9px] font-black uppercase px-4 text-zinc-400 hover:text-zinc-600">All</Button>
-                               <Button variant="ghost" className="h-7 text-[9px] font-black uppercase px-4 text-zinc-400 hover:text-zinc-600">All</Button>
-                            </div>
-                            <Button className="h-9 px-6 bg-primary text-white text-[10px] font-black uppercase tracking-widest hover:bg-primary/90">
-                               Execute Query
-                            </Button>
-                          </div>
-                         <div className="flex items-center gap-1 bg-zinc-200/50 p-1 rounded-xl border border-zinc-200">
-                            <Button variant="ghost" className="h-8 text-[10px] font-black uppercase px-8 text-zinc-400 hover:text-zinc-600">Spatial Probe</Button>
-                            <Button variant="ghost" className="h-8 text-[10px] font-black uppercase px-8 bg-white text-zinc-900 shadow-sm">Impact Matrix</Button>
-                         </div>
-                      </div>
-
-                      {/* Table Content */}
-                      <div className="flex-1 overflow-auto">
-                        <table className="w-full text-left border-collapse">
-                          <thead>
-                            <tr className="border-b border-zinc-100 bg-zinc-50/30">
-                              <th className="p-6 text-[10px] font-black text-zinc-400 uppercase tracking-widest">Identifier</th>
-                              <th className="p-6 text-[10px] font-black text-zinc-400 uppercase tracking-widest">Timestamp</th>
-                              <th className="p-6 text-[10px] font-black text-zinc-400 uppercase tracking-widest">Jurisdiction</th>
-                              <th className="p-6 text-[10px] font-black text-zinc-400 uppercase tracking-widest">District</th>
-                              <th className="p-6 text-[10px] font-black text-zinc-400 uppercase tracking-widest">Extent (HA)</th>
-                              <th className="p-6 text-[10px] font-black text-zinc-400 uppercase tracking-widest text-right">Status</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-zinc-50">
-                            {recentObs.map((obs, i) => (
-                              <tr key={i} className="hover:bg-zinc-50 transition-colors">
-                                <td className="p-6 text-[11px] font-black text-zinc-900 font-mono">{obs.id ? obs.id.slice(0, 8).toUpperCase() : ''}</td>
-                                <td className="p-6 text-[10px] font-bold text-zinc-400">{new Date(obs.observation_time).toLocaleDateString()}</td>
-                                <td className="p-6 text-[11px] font-black text-zinc-900 uppercase">{obs.province}</td>
-                                <td className="p-6 text-[10px] font-bold text-zinc-400 uppercase">{obs.district}</td>
-                                <td className="p-6 text-[11px] font-black text-zinc-900 tabular-nums">{Math.floor(obs.frp || 0)}</td>
-                                <td className="p-6 text-right">
-                                  <Badge className={cn("text-[8px] font-black px-3 py-1 border rounded-full bg-orange-50 text-orange-600 border-orange-100")}>
-                                    ACTIVE
-                                  </Badge>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                       {/* Regional Leaderboard */}
-                       <div className="bg-white rounded-3xl border border-zinc-200 shadow-xl p-8">
-                          <div className="flex items-center justify-between mb-8 border-b border-zinc-100 pb-4">
-                            <div>
-                              <h3 className="text-sm font-heading font-black text-zinc-900 uppercase tracking-tight">Regional Distribution</h3>
-                              <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mt-1">Provincial Impact Ranking</p>
-                            </div>
-                            <div className="p-2 bg-zinc-50 rounded-lg">
-                               <MapIcon className="h-4 w-4 text-zinc-400" />
-                            </div>
-                          </div>
-                          <BarList 
-                            data={regionalData} 
-                            className="mt-2" 
-                            color="emerald"
-                            showAnimation={true}
-                          />
-                       </div>
-
-                       {/* Risk Assessment */}
-                       <div className="bg-white rounded-3xl border border-zinc-200 shadow-xl p-8 flex flex-col">
-                          <div className="flex items-center justify-between mb-8 border-b border-zinc-100 pb-4">
-                            <div>
-                              <h3 className="text-sm font-heading font-black text-zinc-900 uppercase tracking-tight">Threat Assessment</h3>
-                              <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mt-1">Composite Risk Indicator</p>
-                            </div>
-                            <div className="p-2 bg-orange-50 rounded-lg">
-                               <ShieldCheck className="h-4 w-4 text-orange-600" />
-                            </div>
-                          </div>
-                          <div className="flex-1 flex items-center justify-center pt-4">
-                             <RiskGauge value={riskScore} />
-                          </div>
-                       </div>
-                    </div>
+                <div className="flex items-center gap-2">
+                  <div className="relative w-56">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
+                    <input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filter by province or district…"
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-md py-1.5 pl-8 pr-3 text-xs text-zinc-900 focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-zinc-400"
+                    />
                   </div>
-
-                  {/* Right Column: Tactical Intelligence Summary */}
-                  <div className="col-span-12 lg:col-span-4 space-y-8">
-                    {/* Tactical Tabs */}
-                    <div className="bg-white rounded-3xl border border-zinc-200 shadow-xl overflow-hidden flex flex-col">
-                       <div className="p-1 bg-zinc-50 border-b border-zinc-100 flex items-center gap-1">
-                          <Button variant="ghost" className="flex-1 h-10 text-[10px] font-black uppercase tracking-widest bg-white shadow-sm text-zinc-900">Spatial Recap</Button>
-                          <Button variant="ghost" className="flex-1 h-10 text-[10px] font-black uppercase tracking-widest text-zinc-400 hover:text-zinc-600">Strategic Intelligence</Button>
-                       </div>
-                       <div className="p-8 space-y-8">
-                          <div className="flex items-center justify-between">
-                             <div className="flex items-center gap-2">
-                                <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                                <span className="text-[10px] font-black text-zinc-400 uppercase tracking-[0.2em]">Geo-Spatial Reconstruction</span>
-                             </div>
-                             <Badge className="bg-emerald-50 text-emerald-700 border-emerald-100 text-[9px] font-black px-3 py-1">2024</Badge>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-4">
-                             <div className="p-5 bg-zinc-50 rounded-2xl border border-zinc-100">
-                                <h4 className="text-xl font-black text-zinc-900 leading-none">100%</h4>
-                                <p className="text-[9px] font-bold text-zinc-400 uppercase tracking-widest mt-2">Zone Coverage</p>
-                                <p className="text-[8px] font-bold text-emerald-600 uppercase mt-1">Zimbabwe National</p>
-                             </div>
-                             <div className="p-5 bg-zinc-50 rounded-2xl border border-zinc-100">
-                                <h4 className="text-xl font-black text-zinc-900 leading-none">HIGH</h4>
-                                <p className="text-[9px] font-bold text-zinc-400 uppercase tracking-widest mt-2">Fire Density</p>
-                                <p className="text-[8px] font-bold text-orange-600 uppercase mt-1">Central Plateau</p>
-                             </div>
-                             <div className="p-5 bg-zinc-50 rounded-2xl border border-zinc-100">
-                                <h4 className="text-xl font-black text-zinc-900 leading-none">
-                                  {liveStats?.estimatedArea !== undefined ? `${liveStats.estimatedArea} Ha` : "---"}
-                                </h4>
-                                <p className="text-[9px] font-bold text-zinc-400 uppercase tracking-widest mt-2">Burn Scars</p>
-                                <p className="text-[8px] font-bold text-orange-600 uppercase mt-1">Detected</p>
-                             </div>
-                             <div className="p-5 bg-zinc-50 rounded-2xl border border-zinc-100">
-                                <h4 className="text-xl font-black text-zinc-900 leading-none">98.4%</h4>
-                                <p className="text-[9px] font-bold text-zinc-400 uppercase tracking-widest mt-2">Sensor Pass</p>
-                                <p className="text-[8px] font-bold text-[#235823] uppercase mt-1">Coverage</p>
-                             </div>
-                          </div>
-
-                          <div className="p-6 bg-emerald-50/50 rounded-3xl border border-emerald-100 flex items-start gap-4">
-                             <div className="p-2 bg-primary rounded-xl shadow-lg shadow-emerald-900/20 mt-1">
-                                <Database className="h-4 w-4 text-white" />
-                             </div>
-                             <div>
-                                <h5 className="text-[10px] font-heading font-black text-primary uppercase tracking-widest mb-1">Active Archive Layer</h5>
-                                <p className="text-[10px] font-medium text-zinc-600 leading-relaxed">
-                                   Synthesizing historical observation data for the 2024 season. Multi-spectral MODIS + VIIRS fusion active.
-                                </p>
-                             </div>
-                          </div>
-
-                          <div>
-                             <h5 className="text-[9px] font-black text-zinc-400 uppercase tracking-[0.2em] mb-6">Thermal Hotspot Distribution</h5>
-                             <BarList 
-                               data={regionalData} 
-                               className="mt-2" 
-                               color="emerald"
-                               showAnimation={true}
-                             />
-                          </div>
-                       </div>
-                    </div>
-                  </div>
+                  <Link
+                    href="/history"
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors"
+                  >
+                    Full Archive
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
                 </div>
               </div>
-            </ScrollArea>
 
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-zinc-200 bg-zinc-50/70">
+                      <th className="px-5 py-3 text-xs font-semibold text-zinc-600">Record ID</th>
+                      <th className="px-5 py-3 text-xs font-semibold text-zinc-600">Date</th>
+                      <th className="px-5 py-3 text-xs font-semibold text-zinc-600">Province</th>
+                      <th className="px-5 py-3 text-xs font-semibold text-zinc-600">District</th>
+                      <th className="px-5 py-3 text-xs font-semibold text-zinc-600">FRP (MW)</th>
+                      <th className="px-5 py-3 text-xs font-semibold text-zinc-600 text-right">
+                        Status
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {filteredObservations.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-5 py-10 text-center text-xs text-zinc-500">
+                          No observations match the current filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredObservations.map((obs, i) => (
+                        <tr key={obs.id || i} className="hover:bg-zinc-50/80 transition-colors">
+                          <td className="px-5 py-3 text-xs font-mono font-medium text-zinc-700">
+                            {obs.id ? String(obs.id).slice(0, 8).toUpperCase() : "—"}
+                          </td>
+                          <td className="px-5 py-3 text-xs text-zinc-600 tabular-nums">
+                            {obs.observation_time
+                              ? new Date(obs.observation_time).toLocaleDateString()
+                              : "—"}
+                          </td>
+                          <td className="px-5 py-3 text-xs font-medium text-zinc-900">
+                            {obs.province || "Unassigned"}
+                          </td>
+                          <td className="px-5 py-3 text-xs text-zinc-600">
+                            {obs.district || "—"}
+                          </td>
+                          <td className="px-5 py-3 text-xs font-semibold text-zinc-900 tabular-nums">
+                            {obs.frp !== undefined && obs.frp !== null
+                              ? Number(obs.frp).toFixed(1)
+                              : "—"}
+                          </td>
+                          <td className="px-5 py-3 text-right">
+                            <Badge
+                              variant="outline"
+                              className="text-[11px] font-medium bg-orange-50 text-orange-700 border-orange-200"
+                            >
+                              Recorded
+                            </Badge>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Bottom Charts Row */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div className="bg-white rounded-lg border border-zinc-300 shadow-2xs p-5">
+                <div className="flex items-center justify-between mb-4 pb-3 border-b border-zinc-200">
+                  <div>
+                    <h3 className="text-sm font-heading font-semibold text-zinc-900">
+                      Provincial Hotspot Distribution
+                    </h3>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      Active detections by administrative province
+                    </p>
+                  </div>
+                  <MapIcon className="h-4 w-4 text-zinc-400" />
+                </div>
+                <BarList data={regionalData} className="mt-2" color="emerald" showAnimation={true} />
+              </div>
+
+              <div className="bg-white rounded-lg border border-zinc-300 shadow-2xs p-5 flex flex-col">
+                <div className="flex items-center justify-between mb-4 pb-3 border-b border-zinc-200">
+                  <div>
+                    <h3 className="text-sm font-heading font-semibold text-zinc-900">
+                      National Fire Risk Index
+                    </h3>
+                    <p className="text-xs text-zinc-500 mt-0.5">
+                      Composite score from hotspot volume and high-confidence detections
+                    </p>
+                  </div>
+                  <ShieldCheck className="h-4 w-4 text-orange-600" />
+                </div>
+                <div className="flex-1 flex items-center justify-center py-2">
+                  <RiskGauge value={riskScore} />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Sensor Breakdown & Operational Summary */}
+          <div className="col-span-12 lg:col-span-4 space-y-5">
+            <div className="bg-white rounded-lg border border-zinc-300 shadow-2xs p-5 space-y-5">
+              <div className="flex items-center justify-between pb-3 border-b border-zinc-200">
+                <div>
+                  <h3 className="text-sm font-heading font-semibold text-zinc-900">
+                    Sensor &amp; Coverage Summary
+                  </h3>
+                  <p className="text-xs text-zinc-500 mt-0.5">Current NASA FIRMS telemetry</p>
+                </div>
+                <Badge
+                  variant="outline"
+                  className="bg-emerald-50 text-primary border-emerald-200 text-xs font-medium"
+                >
+                  National
+                </Badge>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3.5 bg-zinc-50 rounded-lg border border-zinc-200/80">
+                  <span className="text-xs text-zinc-500 block">VIIRS (375m)</span>
+                  <span className="text-xl font-heading font-bold text-zinc-900 tabular-nums mt-1 block">
+                    {sensorSummary.viirs.toLocaleString()}
+                  </span>
+                  <span className="text-[11px] text-primary">S-NPP / NOAA-20 / 21</span>
+                </div>
+
+                <div className="p-3.5 bg-zinc-50 rounded-lg border border-zinc-200/80">
+                  <span className="text-xs text-zinc-500 block">MODIS (1 km)</span>
+                  <span className="text-xl font-heading font-bold text-zinc-900 tabular-nums mt-1 block">
+                    {sensorSummary.modis.toLocaleString()}
+                  </span>
+                  <span className="text-[11px] text-zinc-500">Terra &amp; Aqua</span>
+                </div>
+
+                <div className="p-3.5 bg-zinc-50 rounded-lg border border-zinc-200/80">
+                  <span className="text-xs text-zinc-500 block">High Confidence</span>
+                  <span className="text-xl font-heading font-bold text-orange-700 tabular-nums mt-1 block">
+                    {sensorSummary.highConf.toLocaleString()}
+                  </span>
+                  <span className="text-[11px] text-zinc-500">Verified thermal anomalies</span>
+                </div>
+
+                <div className="p-3.5 bg-zinc-50 rounded-lg border border-zinc-200/80">
+                  <span className="text-xs text-zinc-500 block">Admin Coverage</span>
+                  <span className="text-xl font-heading font-bold text-zinc-900 tabular-nums mt-1 block">
+                    10 / 59
+                  </span>
+                  <span className="text-[11px] text-zinc-500">Provinces / Districts</span>
+                </div>
+              </div>
+
+              <Separator />
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-zinc-700">Quick Navigation</span>
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  <Link
+                    href="/"
+                    className="flex items-center justify-between p-3 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Flame className="h-4 w-4 text-orange-600" />
+                      <span className="text-xs font-medium text-zinc-800">
+                        Open Interactive Fire Map
+                      </span>
+                    </div>
+                    <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+                  </Link>
+                  <Link
+                    href="/alerts"
+                    className="flex items-center justify-between p-3 rounded-lg border border-zinc-200 hover:bg-zinc-50 transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Bell className="h-4 w-4 text-primary" />
+                      <span className="text-xs font-medium text-zinc-800">
+                        Manage Automated Alert Rules
+                      </span>
+                    </div>
+                    <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>

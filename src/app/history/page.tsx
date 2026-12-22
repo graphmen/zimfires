@@ -1,41 +1,22 @@
 "use client"
 
 import * as React from "react"
-import { 
-  History, 
-  Search, 
-  Download, 
-  Filter, 
-  Calendar, 
+import {
+  Search,
+  Calendar,
   Globe,
-  Info,
-  Map as MapIcon,
-  X,
-  TrendingUp,
-  TrendingDown,
-  BarChart2,
-  AlertOctagon,
-  AlertCircle,
-  Zap,
-  Layers,
-  FileText,
-  Thermometer,
-  ShieldCheck,
+  Filter,
   MapPin,
-  ExternalLink,
   ChevronRight,
-  Database,
-  Cpu,
-  Activity,
+  ChevronLeft,
   RefreshCw,
   FileSpreadsheet,
-  CheckCircle2,
-  AlertCircle as ShieldAlert
+  Flame,
+  ArrowUpDown,
 } from "lucide-react"
 import { getObservations, getAggregateStats } from "@/app/actions/observation-actions"
 import { toast } from "sonner"
 import { ExportButton } from "@/components/reports/export-button"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import {
@@ -56,632 +37,790 @@ import {
 import {
   Sheet,
   SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
 } from "@/components/ui/sheet"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { 
-  BarChart, 
-  Bar, 
-  ResponsiveContainer, 
-  Cell,
-  AreaChart,
-  Area
-} from 'recharts'
 import dynamic from "next/dynamic"
-const FireMap = dynamic(() => import('@/components/fire-map').then(mod => mod.FireMap), {
-  ssr: false,
-  loading: () => <div className="h-full w-full bg-zinc-100 animate-pulse rounded-2xl flex items-center justify-center">
-    <div className="flex flex-col items-center gap-2">
-       <div className="h-1.5 w-1.5 rounded-full bg-orange-500 animate-ping" />
-       <span className="text-[9px] font-black uppercase tracking-widest text-zinc-400">Initializing Map Node...</span>
-    </div>
-  </div>
-})
 import { cn } from "@/lib/utils"
-
 import { ZIMBABWE_PROVINCES, ZIMBABWE_DISTRICTS } from "@/lib/constants"
 
+const FireMap = dynamic(() => import("@/components/fire-map").then((mod) => mod.FireMap), {
+  ssr: false,
+  loading: () => (
+    <div className="h-full w-full bg-zinc-100 flex items-center justify-center">
+      <span className="text-xs font-medium text-zinc-500">Loading map…</span>
+    </div>
+  ),
+})
+
 const years = [2026, 2025, 2024, 2023, 2022, 2021, 2020]
-const sensors = ["VIIRS S-NPP", "MODIS Terra", "MODIS Aqua", "Sentinel-2"]
+const PAGE_SIZE = 25
+
+type SortField = "timestamp" | "frp" | "confidence" | "province"
 
 export default function HistoryPage() {
   const [selectedYear, setSelectedYear] = React.useState("all")
   const [searchTerm, setSearchTerm] = React.useState("")
   const [selectedProvince, setSelectedProvince] = React.useState("all")
   const [selectedDistrict, setSelectedDistrict] = React.useState("all")
+  const [severityFilter, setSeverityFilter] = React.useState<string>("all")
+  const [sortField, setSortField] = React.useState<SortField>("timestamp")
+  const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc")
+  const [page, setPage] = React.useState(1)
   const [inspectedRecord, setInspectedRecord] = React.useState<any>(null)
-  const [trends, setTrends] = React.useState<any[]>([])
-  const [isDeepSearching, setIsDeepSearching] = React.useState(false)
-  const [searchProgress, setSearchProgress] = React.useState(0)
-  const [showDirectiveDialog, setShowDirectiveDialog] = React.useState(false)
-  const [isSyncingGEE, setIsSyncingGEE] = React.useState(false)
-
-  React.useEffect(() => {
-    fetch('/data/burnt_trends.json')
-      .then(res => res.json())
-      .then(setTrends)
-      .catch(console.error)
-  }, [])
-
-  const currentYearData = trends.find(t => t.year === parseInt(selectedYear))
-  const avgArea = trends.length > 0 ? trends.reduce((acc, t) => acc + t.area_km2, 0) / trends.length : 0
-
+  const [isSearching, setIsSearching] = React.useState(false)
   const [realRecords, setRealRecords] = React.useState<any[]>([])
   const [liveStats, setLiveStats] = React.useState<any>(null)
 
-  // Initial data load
-  React.useEffect(() => {
-    runDeepSearch()
-  }, [])
-
-  const runDeepSearch = async () => {
-    setIsDeepSearching(true)
-    setSearchProgress(0)
-    
+  const runSearch = React.useCallback(async () => {
+    setIsSearching(true)
     try {
       const filters = {
         province: selectedProvince,
         district: selectedDistrict,
         year: selectedYear,
-        search: searchTerm
+        search: searchTerm,
       }
 
       const [obsResult, statsResult] = await Promise.all([
         getObservations(filters),
-        getAggregateStats(filters)
+        getAggregateStats(filters),
       ])
 
       if (obsResult.error) throw new Error(obsResult.error)
 
-      setRealRecords(obsResult.data.map(d => ({
-        id: d.id,
-        date: new Date(d.observation_time).toLocaleDateString(),
-        month: new Date(d.observation_time).getMonth() + 1,
-        sensor: d.source_type || "Satellite",
-        confidence: d.confidence === 'high' || d.confidence === 'h' ? 95 :
-                    d.confidence === 'low' || d.confidence === 'l' ? 35 :
-                    typeof d.confidence === 'number' ? d.confidence :
-                    parseInt(d.confidence) || 65,
-        frp: d.frp || 0,
-        province: d.province,
-        district: d.district,
-        severity: (d.brightness || 0) > 340 ? "Extreme" : (d.brightness || 0) > 320 ? "Severe" : "Moderate",
-        vegetation: "Detected Vegetation",
-        impact: Math.floor((d.frp || 0) * 0.5),
-        latitude: d.latitude || d.lat || (d.metadata && d.metadata.latitude) || (d.metadata && d.metadata.lat),
-        longitude: d.longitude || d.lon || d.lng || (d.metadata && d.metadata.longitude) || (d.metadata && d.metadata.lon)
-      })))
+      const parseGeomCoords = (d: any): { lat: number | null; lng: number | null } => {
+        const rawLat = d.latitude ?? d.lat ?? d.metadata?.latitude ?? d.metadata?.lat
+        const rawLng = d.longitude ?? d.lon ?? d.lng ?? d.metadata?.longitude ?? d.metadata?.lon
+        if (rawLat !== undefined && rawLng !== undefined && !isNaN(Number(rawLat)) && !isNaN(Number(rawLng))) {
+          return { lat: Number(rawLat), lng: Number(rawLng) }
+        }
+        // Handle GeoJSON geom { type: 'Point', coordinates: [lng, lat] }
+        if (d.geom && typeof d.geom === "object" && Array.isArray(d.geom.coordinates) && d.geom.coordinates.length >= 2) {
+          return { lng: Number(d.geom.coordinates[0]), lat: Number(d.geom.coordinates[1]) }
+        }
+        // Handle PostGIS EWKB hex Point (0101000020E6100000 + 16 hex bytes X + 16 hex bytes Y)
+        if (typeof d.geom === "string" && d.geom.length >= 50 && /^[0-9a-fA-F]+$/.test(d.geom)) {
+          try {
+            const hex = d.geom
+            const hasSrid = hex.slice(2, 10).toLowerCase() === "01000020"
+            const offset = hasSrid ? 18 : 10
+            const readDoubleLE = (start: number) => {
+              const bytes = new Uint8Array(8)
+              for (let i = 0; i < 8; i++) {
+                bytes[i] = parseInt(hex.slice(start + i * 2, start + i * 2 + 2), 16)
+              }
+              return new DataView(bytes.buffer).getFloat64(0, true)
+            }
+            const lng = readDoubleLE(offset)
+            const lat = readDoubleLE(offset + 16)
+            if (!isNaN(lat) && !isNaN(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+              return { lat, lng }
+            }
+          } catch {
+            // ignore malformed hex
+          }
+        }
+        return { lat: null, lng: null }
+      }
+
+      const formatSensor = (d: any) => {
+        if (d.source_type && !["real-time", "realtime", "nrt"].includes(String(d.source_type).toLowerCase())) {
+          return String(d.source_type)
+        }
+        const raw = d.sensor || d.instrument || d.satellite || d.metadata?.instrument || d.metadata?.satellite
+        return raw ? String(raw).replace(/_/g, " ") : "VIIRS / MODIS"
+      }
+
+      setRealRecords(
+        obsResult.data.map((d: any) => {
+          const coords = parseGeomCoords(d)
+          return {
+            id: d.id,
+            timestamp: d.observation_time ? new Date(d.observation_time).getTime() : 0,
+            date: d.observation_time ? new Date(d.observation_time).toLocaleDateString() : "—",
+            sensor: formatSensor(d),
+            confidence:
+              d.confidence === "high" || d.confidence === "h"
+                ? 95
+                : d.confidence === "low" || d.confidence === "l"
+                ? 35
+                : typeof d.confidence === "number"
+                ? d.confidence
+                : parseInt(d.confidence) || 65,
+            frp: Number(d.frp || 0),
+            brightness: Number(d.brightness || 0),
+            province: d.province || "Zimbabwe",
+            district: d.district || "—",
+            severity:
+              (d.brightness || 0) > 340
+                ? "Extreme"
+                : (d.brightness || 0) > 320
+                ? "Severe"
+                : "Moderate",
+            latitude: coords.lat,
+            longitude: coords.lng,
+          }
+        })
+      )
 
       setLiveStats(statsResult.stats)
-      setSearchProgress(100)
-      
-      toast.success("Deep Archive Sync Complete", {
-        description: `Retrieved ${obsResult.data.length} thermal signatures for ${selectedYear}.`
-      })
+      setPage(1)
     } catch (error) {
       console.error(error)
-      toast.error('Query Failed', {
-        description: 'Ensure your database connection is active.'
+      toast.error("Query Failed", {
+        description: "Unable to load archived observations. Check database connectivity.",
       })
     } finally {
-      setIsDeepSearching(false)
+      setIsSearching(false)
     }
+  }, [selectedProvince, selectedDistrict, selectedYear, searchTerm])
+
+  React.useEffect(() => {
+    runSearch()
+  }, [])
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDir((prev) => (prev === "asc" ? "desc" : "asc"))
+    } else {
+      setSortField(field)
+      setSortDir("desc")
+    }
+    setPage(1)
   }
 
-  const handleIncidentSelect = (id: string) => {
-    const record = realRecords.find(r => r.id === id)
-    if (record) {
-      setInspectedRecord(record)
-    }
-  }
+  const severityCounts = React.useMemo(() => {
+    const counts = { all: realRecords.length, Extreme: 0, Severe: 0, Moderate: 0 }
+    realRecords.forEach((r) => {
+      if (r.severity === "Extreme") counts.Extreme++
+      else if (r.severity === "Severe") counts.Severe++
+      else counts.Moderate++
+    })
+    return counts
+  }, [realRecords])
 
-  const handleSyncGEE = () => {
-    setIsSyncingGEE(true)
-    toast.promise(
-      new Promise((resolve) => setTimeout(resolve, 2000)),
-      {
-        loading: 'Handshaking with Google Earth Engine clusters...',
-        success: () => {
-          setIsSyncingGEE(false)
-          return 'Spatial assets synchronized with global node.'
-        },
-        error: () => {
-          setIsSyncingGEE(false)
-          return 'Synchronization failed'
-        },
+  const processedRecords = React.useMemo(() => {
+    const filtered =
+      severityFilter === "all"
+        ? realRecords
+        : realRecords.filter((r) => r.severity === severityFilter)
+
+    return [...filtered].sort((a, b) => {
+      const mul = sortDir === "asc" ? 1 : -1
+      if (sortField === "province") {
+        return String(a.province).localeCompare(String(b.province)) * mul
       }
-    )
+      return ((a[sortField] || 0) - (b[sortField] || 0)) * mul
+    })
+  }, [realRecords, severityFilter, sortField, sortDir])
+
+  const totalPages = Math.max(1, Math.ceil(processedRecords.length / PAGE_SIZE))
+  const paginatedRecords = React.useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE
+    return processedRecords.slice(start, start + PAGE_SIZE)
+  }, [processedRecords, page])
+
+  const handleExportCSV = () => {
+    if (processedRecords.length === 0) {
+      toast.error("No records to export.")
+      return
+    }
+    const headers = [
+      "Record ID",
+      "Date",
+      "Province",
+      "District",
+      "Sensor",
+      "FRP (MW)",
+      "Confidence (%)",
+      "Severity",
+    ]
+    const rows = processedRecords.map((r) => [
+      r.id,
+      r.date,
+      r.province,
+      r.district,
+      r.sensor,
+      r.frp,
+      r.confidence,
+      r.severity,
+    ])
+    const csv = [headers.join(","), ...rows.map((row) => row.join(","))].join("\n")
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = `ZimFireWatch-History-${selectedProvince}-${selectedYear}.csv`
+    link.click()
+    URL.revokeObjectURL(url)
+    toast.success(`Exported ${processedRecords.length} records to CSV.`)
   }
-  // Calculate dynamic distribution for the side panel based on active filters
-  const distribution = React.useMemo(() => {
-    if (!realRecords.length) return [];
-    const counts: Record<string, number> = {};
-    realRecords.forEach(r => {
-      const p = r.province || 'Unknown';
-      counts[p] = (counts[p] || 0) + 1;
-    });
-    const total = realRecords.length;
-    return Object.entries(counts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 4)
-      .map(([prov, count]) => [prov, Math.round((count / total) * 100)] as [string, number]);
-  }, [realRecords]);
 
-  const mapToDossier = (titleOverride?: string) => {
-    const historicalBaseline = 11500;
-    const diff = realRecords.length - historicalBaseline;
-    const percentChange = Math.round((Math.abs(diff) / historicalBaseline) * 100);
-    const trend = diff > 0 ? 'increasing' : 'decreasing';
+  const peakFRP =
+    processedRecords.length > 0 ? Math.max(...processedRecords.map((r) => r.frp)) : 0
 
-    const viirsCount = realRecords.filter(r => r.sensor?.includes('VIIRS')).length || Math.round(realRecords.length * 0.6);
-    const modisCount = realRecords.length - viirsCount;
-    
-    // Create dynamic summary
-    const regionText = selectedProvince === "all" ? "across the national territory" : `in ${selectedProvince} Province${selectedDistrict !== 'all' ? `, specifically within ${selectedDistrict} district` : ''}`;
-    const dynamicSummary = `During the ${selectedYear} seasonal period, a total of ${realRecords.length} thermal anomalies were recorded ${regionText}. The activity generated a peak radiative power of ${peakFRP} MW, indicating ${peakFRP > 100 ? 'severe' : 'moderate'} combustion events. The historical comparison reveals a ${percentChange}% ${trend} variance from the 5-year baseline, necessitating ${trend === 'increasing' ? 'escalated' : 'sustained'} conservation strategies.`;
-
-    // Dynamic confidence
-    const avgConfidence = realRecords.length > 0 
-      ? Math.round(realRecords.reduce((acc, r) => acc + (typeof r.confidence === 'number' ? r.confidence : parseInt(r.confidence) || 0), 0) / realRecords.length) 
-      : 92;
+  const mapToReport = () => {
+    const viirsCount = processedRecords.filter((r) =>
+      String(r.sensor || "").toUpperCase().includes("VIIRS")
+    ).length
+    const modisCount = Math.max(0, processedRecords.length - viirsCount)
+    const avgConfidence =
+      processedRecords.length > 0
+        ? Math.round(
+            processedRecords.reduce((acc, r) => acc + (Number(r.confidence) || 0), 0) /
+              processedRecords.length
+          )
+        : 0
 
     return {
-      reportId: `ARCH-${selectedYear}-${Math.floor(Math.random() * 10000)}`,
+      reportId: `HIST-${selectedYear}-${new Date().toISOString().slice(0, 10)}`,
       date: new Date().toLocaleDateString(),
-      province: selectedProvince === "all" ? "NATIONAL" : selectedProvince,
-      district: selectedDistrict === "all" ? "MULTIPLE" : selectedDistrict,
-      ward: "CONSOLIDATED",
-      timeRange: `SEASON ${selectedYear}`,
+      province: selectedProvince === "all" ? "National (Zimbabwe)" : selectedProvince,
+      district: selectedDistrict === "all" ? "All Districts" : selectedDistrict,
+      ward: "Consolidated",
+      timeRange: selectedYear === "all" ? "All Available Seasons" : `${selectedYear} Season`,
       metrics: {
-        hotspots: realRecords.length,
+        hotspots: processedRecords.length,
         avgIntensity: liveStats?.avgBrightness ? Math.round(liveStats.avgBrightness) : 0,
-        peakFRP: peakFRP,
-        confidence: avgConfidence || 92,
-        burnedArea: liveStats?.estimatedArea ? Math.round(liveStats.estimatedArea) : Math.round(realRecords.length * 2.5) // approx
+        peakFRP: Math.round(peakFRP * 10) / 10,
+        confidence: avgConfidence,
+        burnedArea: liveStats?.estimatedArea
+          ? Math.round(liveStats.estimatedArea)
+          : Math.round(processedRecords.length * 14.06),
       },
       historical: {
-        baselineAvg: historicalBaseline,
-        percentChange: percentChange,
-        trend: trend as 'increasing' | 'decreasing'
+        baselineAvg: 0,
+        percentChange: 0,
+        trend: "stable" as const,
       },
       sensors: {
         modis: modisCount,
-        viirs: viirsCount
+        viirs: viirsCount,
       },
-      summary: titleOverride || dynamicSummary,
-      incidents: realRecords.slice(0, 15).map((r, i) => {
-        // Generate a pseudo-random hash from the ID to ensure unique, repeatable mock coordinates if DB data is missing
-        const hash = r.id ? r.id.split('').reduce((acc: number, char: string) => acc + char.charCodeAt(0), 0) : i * 99;
-        
-        return {
-          id: r.id,
-          lat: r.latitude || Number(-19.0154 + ((hash % 150) / 100)),
-          lng: r.longitude || Number(29.1549 + (((hash * 7) % 250) / 100)),
-          frp: r.frp,
-          confidence: r.confidence,
-          sensor: r.sensor
-        };
-      })
+      summary: `Archived fire observations report covering ${processedRecords.length} recorded detections for ${
+        selectedProvince === "all" ? "Zimbabwe" : selectedProvince
+      } (${selectedYear === "all" ? "all years" : selectedYear}), with a peak Fire Radiative Power of ${peakFRP.toFixed(
+        1
+      )} MW.`,
+      incidents: processedRecords.slice(0, 10).map((r) => ({
+        id: String(r.id || "").slice(0, 8).toUpperCase(),
+        lat: Number(r.latitude || -19.0154),
+        lng: Number(r.longitude || 29.1549),
+        frp: r.frp,
+        confidence: `${r.confidence}%`,
+        sensor: r.sensor,
+      })),
     }
   }
 
-  const extremeCount = realRecords.filter(r => r.severity === 'Extreme').length
-  const totalFRP = realRecords.reduce((acc, r) => acc + r.frp, 0)
-  const peakFRP = realRecords.length > 0 ? Math.max(...realRecords.map(r => r.frp)) : 0
-
   return (
-    <div className="flex flex-col h-screen overflow-hidden bg-zinc-50/50 selection:bg-orange-500/30">
-        {/* Action Controls Sub-Header */}
-        <div className="flex-none bg-white border-b border-zinc-200 px-8 py-4 flex items-center justify-between shadow-sm z-30">
-          <div className="flex items-center gap-6">
-            <div className="flex items-center gap-2">
-               <div className="h-2 w-2 rounded-full bg-orange-500 animate-pulse" />
-               <span className="text-[10px] font-black text-zinc-500 uppercase tracking-[0.2em]">Conservation Archive Hub</span>
-            </div>
-            <Separator orientation="vertical" className="h-4 bg-zinc-200" />
-            <div className="flex items-center gap-4">
-               <div className="flex items-center gap-1.5">
-                  <span className="text-[8px] font-black text-zinc-400 uppercase tracking-widest">Archive Mode</span>
-                  <span className="text-[10px] font-bold text-zinc-900 uppercase">Archival Intelligence Search</span>
-               </div>
-            </div>
+    <div className="flex flex-col min-h-full bg-zinc-100/80">
+      {/* Page Sub-Header */}
+      <div className="bg-white border-b border-zinc-300 px-6 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4 shadow-2xs">
+        <div>
+          <h2 className="text-lg font-heading font-bold text-zinc-900 leading-tight">
+            Historical Fire Records
+          </h2>
+          <p className="text-xs text-zinc-500 mt-0.5">
+            Search, filter, inspect, and export archived NASA FIRMS fire observations across
+            Zimbabwe
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportCSV}
+            className="h-9 px-3.5 font-medium text-xs bg-white border border-zinc-300 hover:bg-zinc-50"
+          >
+            <FileSpreadsheet className="mr-1.5 h-3.5 w-3.5 text-primary" />
+            Export CSV
+          </Button>
+          <ExportButton
+            data={mapToReport()}
+            fileName={`Fire-History-${selectedProvince}-${selectedYear}.pdf`}
+            variant="outline"
+            showText
+            label="Export PDF"
+            className="h-9 px-3.5 font-medium text-xs bg-white border border-zinc-300 hover:bg-zinc-50"
+          />
+          <Button
+            variant="default"
+            size="sm"
+            disabled={isSearching}
+            onClick={runSearch}
+            className="h-9 px-3.5 font-semibold text-xs bg-primary text-white hover:bg-primary/90"
+          >
+            <RefreshCw className={cn("mr-1.5 h-3.5 w-3.5", isSearching && "animate-spin")} />
+            Refresh
+          </Button>
+        </div>
+      </div>
+
+      {/* Filter Bar */}
+      <div className="bg-white border-b border-zinc-300 px-6 sm:px-8 py-2.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-zinc-400" />
+            <Input
+              placeholder="Search records by ID, province, or district…"
+              className="pl-9 h-9 bg-zinc-50 border-zinc-300 shadow-none text-xs placeholder:text-zinc-400 focus-visible:ring-1 focus-visible:ring-primary"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && runSearch()}
+            />
           </div>
 
-          <div className="flex items-center gap-2">
-              <ExportButton 
-                data={mapToDossier()}
-                fileName={`Archive-${selectedYear}.pdf`}
-                variant="outline"
-                showText
-                label="Generate Dossier"
-                className="h-10 px-6 font-bold text-[10px] uppercase tracking-[0.2em] bg-white border-2 border-zinc-200 hover:bg-zinc-50 transition-all active:scale-95 shadow-sm"
-              />
-               <Button 
-                variant="default" 
-                size="sm" 
-                disabled={isSyncingGEE}
-                onClick={handleSyncGEE}
-                className="h-10 px-6 font-bold text-[10px] uppercase tracking-[0.2em] bg-orange-500 text-white hover:bg-orange-600 transition-all active:scale-95 shadow-xl shadow-orange-900/20"
-               >
-                  {isSyncingGEE ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-2 h-4 w-4" />} 
-                  GEE Sync
-               </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Select value={selectedYear} onValueChange={(v) => v && setSelectedYear(v)}>
+              <SelectTrigger className="h-9 w-[125px] bg-white border-zinc-300 text-xs font-medium px-3">
+                <div className="flex items-center gap-2">
+                  <Calendar className="h-3.5 w-3.5 text-primary" />
+                  <SelectValue placeholder="Year" />
+                </div>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all" className="text-xs">
+                  All Years
+                </SelectItem>
+                {years.map((y) => (
+                  <SelectItem key={y} value={y.toString()} className="text-xs">
+                    {y}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={selectedProvince}
+              onValueChange={(v) => {
+                if (v) {
+                  setSelectedProvince(v)
+                  setSelectedDistrict("all")
+                }
+              }}
+            >
+              <SelectTrigger className="h-9 w-[180px] bg-white border-zinc-300 text-xs font-medium px-3">
+                <div className="flex items-center gap-2">
+                  <Globe className="h-3.5 w-3.5 text-primary" />
+                  <SelectValue placeholder="Province" />
+                </div>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all" className="text-xs">
+                  All Provinces
+                </SelectItem>
+                {ZIMBABWE_PROVINCES.map((p) => (
+                  <SelectItem key={p} value={p} className="text-xs">
+                    {p}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={selectedDistrict}
+              onValueChange={(v) => v && setSelectedDistrict(v)}
+              disabled={selectedProvince === "all"}
+            >
+              <SelectTrigger className="h-9 w-[180px] bg-white border-zinc-300 text-xs font-medium px-3">
+                <div className="flex items-center gap-2">
+                  <Filter className="h-3.5 w-3.5 text-primary" />
+                  <SelectValue placeholder="District" />
+                </div>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all" className="text-xs">
+                  All Districts
+                </SelectItem>
+                {ZIMBABWE_DISTRICTS[selectedProvince]?.map((d) => (
+                  <SelectItem key={d} value={d} className="text-xs">
+                    {d}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Button
+              variant="default"
+              size="sm"
+              onClick={runSearch}
+              disabled={isSearching}
+              className="h-9 px-4 font-semibold text-xs bg-primary text-white hover:bg-primary/90"
+            >
+              {isSearching ? (
+                <RefreshCw className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Search className="mr-1.5 h-3.5 w-3.5" />
+              )}
+              Apply Filters
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="p-5 sm:p-6 max-w-[1600px] w-full mx-auto space-y-5">
+        {/* Compact KPI Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Matching Records</span>
+              <span className="text-[10px] text-primary font-medium">
+                {selectedYear === "all" ? "All Years" : selectedYear}
+              </span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {processedRecords.length.toLocaleString()}
+            </p>
+          </div>
+
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Peak FRP</span>
+              <span className="text-[10px] text-orange-700 font-medium">Radiative Power</span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {peakFRP > 0 ? `${peakFRP.toFixed(1)} MW` : "—"}
+            </p>
+          </div>
+
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Peak Brightness</span>
+              <span className="text-[10px] text-zinc-500">Max Temp</span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {liveStats?.peakBrightness !== undefined
+                ? `${Number(liveStats.peakBrightness).toFixed(1)} K`
+                : "—"}
+            </p>
+          </div>
+
+          <div className="bg-white px-3.5 py-2.5 rounded-md border border-zinc-300 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-zinc-500">Est. Burned Area</span>
+              <span className="text-[10px] text-zinc-500">Selection</span>
+            </div>
+            <p className="text-xl font-heading font-bold text-zinc-900 tabular-nums leading-tight mt-1">
+              {liveStats?.estimatedArea !== undefined
+                ? `${Number(liveStats.estimatedArea).toLocaleString()} ha`
+                : "—"}
+            </p>
           </div>
         </div>
 
-        {/* Search & Filter Bar */}
-        <div className="bg-white border-b border-zinc-200 px-8 py-3 z-20">
-          <div className="flex items-center gap-4">
-            <div className="relative flex-1 group">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-400 group-focus-within:text-orange-500 transition-colors" />
-              <Input 
-                placeholder="Query archival records by ID or Location..." 
-                className="pl-11 h-11 bg-zinc-50 border-zinc-200 shadow-none text-xs font-bold placeholder:text-zinc-400 focus-visible:ring-1 focus-visible:ring-orange-500/30"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
-            
-            <div className="flex items-center gap-3">
-              <Select value={selectedYear} onValueChange={(v) => v && setSelectedYear(v)}>
-                <SelectTrigger className="h-11 w-[120px] bg-zinc-50 border-zinc-200 text-[10px] font-bold uppercase tracking-[0.15em] px-4">
-                  <div className="flex items-center gap-3">
-                    <Calendar className="h-4 w-4 text-emerald-600" />
-                    <SelectValue placeholder="Year" />
-                  </div>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all" className="text-[10px] font-bold uppercase tracking-widest">ALL YEARS</SelectItem>
-                  {years.map(y => <SelectItem key={y} value={y.toString()} className="text-[10px] font-bold uppercase tracking-widest">{y}</SelectItem>)}
-                </SelectContent>
-              </Select>
-
-              <Select value={selectedProvince} onValueChange={(v) => { if (v) { setSelectedProvince(v); setSelectedDistrict("all"); } }}>
-                <SelectTrigger className="h-11 w-[200px] bg-zinc-50 border-zinc-200 text-[10px] font-bold uppercase tracking-[0.15em] px-4">
-                  <div className="flex items-center gap-3">
-                    <Globe className="h-4 w-4 text-emerald-600" />
-                    <SelectValue placeholder="Province" />
-                  </div>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all" className="text-[10px] font-bold uppercase tracking-widest">NATIONAL LEVEL</SelectItem>
-                  {ZIMBABWE_PROVINCES.map(p => <SelectItem key={p} value={p} className="text-[10px] font-bold uppercase tracking-widest">{p}</SelectItem>)}
-                </SelectContent>
-              </Select>
-
-              <Select value={selectedDistrict} onValueChange={(v) => v && setSelectedDistrict(v)} disabled={selectedProvince === 'all'}>
-                <SelectTrigger className="h-11 w-[200px] bg-zinc-50 border-zinc-200 text-[10px] font-bold uppercase tracking-[0.15em] px-4">
-                  <div className="flex items-center gap-3">
-                    <Filter className="h-4 w-4 text-emerald-600" />
-                    <SelectValue placeholder="District" />
-                  </div>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all" className="text-[10px] font-bold uppercase tracking-widest">ALL DISTRICTS</SelectItem>
-                  {ZIMBABWE_DISTRICTS[selectedProvince]?.map(d => <SelectItem key={d} value={d} className="text-[10px] font-bold uppercase tracking-widest">{d}</SelectItem>)}
-                </SelectContent>
-              </Select>
-
-              <Button 
-                variant="default" 
-                size="sm" 
-                onClick={runDeepSearch}
-                disabled={isDeepSearching}
-                className="h-11 px-6 font-bold text-[10px] uppercase tracking-[0.2em] bg-zinc-900 text-white hover:bg-zinc-800 transition-all active:scale-95 shadow-xl"
-              >
-                {isDeepSearching ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Activity className="mr-2 h-4 w-4" />}
-                Deep Search
-              </Button>
-            </div>
-          </div>
-        </div>
-
-      {/* Main Content Grid */}
-      <div className="flex-1 overflow-hidden">
-        <div className="flex flex-col lg:flex-row h-full">
-          {/* Tactical Intelligence Matrix */}
-          <div className="flex-1 lg:flex-[2] border-r flex flex-col bg-white dark:bg-zinc-950 min-h-0">
-            <div className="p-3 border-b flex items-center justify-between bg-primary/5">
-               <div className="flex items-center gap-3">
-                  <div className="px-2 py-0.5 rounded-full bg-primary text-white text-[10px] font-black">
-                    {realRecords.length}
-                  </div>
-                  <span className="text-[10px] font-heading font-black uppercase tracking-[0.2em] text-primary/80">Synchronized Records Found</span>
-               </div>
-               <div className="flex items-center gap-4">
-                  {[
-                    { color: 'bg-orange-500', label: 'CRITICAL' },
-                    { color: 'bg-orange-500', label: 'ELEVATED' },
-                    { color: 'bg-yellow-500', label: 'NOMINAL' }
-                  ].map(lvl => (
-                    <div key={lvl.label} className="flex items-center gap-1.5">
-                      <div className={`h-1.5 w-1.5 rounded-full ${lvl.color} shadow-[0_0_5px_rgba(0,0,0,0.2)]`} />
-                      <span className="text-[8px] font-black tracking-widest text-muted-foreground">{lvl.label}</span>
-                    </div>
-                  ))}
-               </div>
+        {/* Full-Width Records Table */}
+        <div className="bg-white rounded-lg border border-zinc-300 shadow-2xs overflow-hidden">
+          <div className="px-5 py-3 border-b border-zinc-200 bg-zinc-50/70 flex flex-wrap items-center justify-between gap-3">
+            {/* Quick Severity Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "all", label: "All", count: severityCounts.all },
+                  { id: "Extreme", label: "Extreme", count: severityCounts.Extreme },
+                  { id: "Severe", label: "Severe", count: severityCounts.Severe },
+                  { id: "Moderate", label: "Moderate", count: severityCounts.Moderate },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => {
+                    setSeverityFilter(pill.id)
+                    setPage(1)
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md text-xs font-medium border transition-colors",
+                    severityFilter === pill.id
+                      ? "bg-primary text-white border-primary"
+                      : "bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-100"
+                  )}
+                >
+                  {pill.label}{" "}
+                  <span
+                    className={cn(
+                      "ml-1 tabular-nums",
+                      severityFilter === pill.id ? "text-emerald-100" : "text-zinc-400"
+                    )}
+                  >
+                    {pill.count}
+                  </span>
+                </button>
+              ))}
             </div>
 
-            {/* Table */}
-            <div className="flex-1 relative overflow-hidden flex flex-col">
-              <div className="p-0 border-t border-zinc-100 flex-1 overflow-auto">
-              <Table>
-                <TableHeader className="bg-zinc-50 dark:bg-zinc-900 sticky top-0 z-10 border-b shadow-sm">
-                  <TableRow className="hover:bg-transparent border-none">
-                    <TableHead className="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400 py-4 h-auto pl-8">Archival ID</TableHead>
-                    <TableHead className="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400 py-4 h-auto">Date</TableHead>
-                    <TableHead className="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400 py-4 h-auto">Province</TableHead>
-                    <TableHead className="text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400 py-4 h-auto">District</TableHead>
-                    <TableHead className="text-right text-[9px] font-black uppercase tracking-[0.2em] text-zinc-400 py-4 h-auto pr-8">Conf</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                    {realRecords.map((inc, index) => (
-                      <TableRow key={inc.id ? `${inc.id}-${index}` : `record-${index}`} onClick={() => handleIncidentSelect(inc.id)} className="group hover:bg-primary/5 transition-colors border-b-muted/30 cursor-pointer">
-                        <TableCell className="font-black text-[11px] font-mono pl-6 text-primary/80">{inc.id ? inc.id.slice(0, 8).toUpperCase() : ''}</TableCell>
-                        <TableCell className="text-[10px] font-bold text-muted-foreground">{inc.date}</TableCell>
-                        <TableCell className="text-[10px] font-black text-zinc-700 uppercase tracking-tight">{inc.province}</TableCell>
-                        <TableCell className="text-[10px] font-bold text-zinc-500 uppercase tracking-tighter">{inc.district}</TableCell>
-                        <TableCell className="text-right font-black text-[11px] pr-6">{inc.confidence}%</TableCell>
-                        <TableCell className="text-center">
-                          <Badge 
-                            variant="outline" 
-                            className={`text-[8px] font-black uppercase px-2 py-0 h-4 ${
-                              inc.severity === 'High' ? 'border-red-500/30 text-red-600 bg-red-50' : 
-                              inc.severity === 'Medium' ? 'border-orange-500/30 text-orange-600 bg-orange-50' : 
-                              'border-emerald-500/30 text-emerald-700 bg-emerald-50'
-                            }`}
-                          >
-                            {inc.severity === 'High' ? 'CRITICAL' : inc.severity === 'Medium' ? 'ELEVATED' : 'NOMINAL'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="pr-4">
-                          <Button variant="ghost" size="icon" className="h-6 w-6 opacity-0 group-hover:opacity-100 transition-all hover:bg-primary/10">
-                            <ChevronRight className="h-3 w-3 text-primary" />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
+            <span className="text-xs text-zinc-500">
+              Click any row to inspect satellite location &amp; details
+            </span>
           </div>
 
-          {/* Contextual Intelligence Panel */}
-          <div className="hidden lg:flex lg:flex-1 flex-col bg-white dark:bg-zinc-950 shadow-2xl z-10 border-l min-h-0 overflow-hidden">
-            <Tabs defaultValue="spatial" className="flex-1 flex flex-col overflow-hidden">
-              <div className="p-3 border-b bg-muted/10">
-                <TabsList className="grid w-full grid-cols-2 bg-background border-2 p-1 h-9 rounded-lg">
-                  <TabsTrigger value="spatial" className="text-[9px] font-heading font-black uppercase tracking-[0.2em] data-[state=active]:bg-primary data-[state=active]:text-white rounded-md transition-all">Spatial Probe</TabsTrigger>
-                  <TabsTrigger value="stats" className="text-[9px] font-heading font-black uppercase tracking-[0.2em] data-[state=active]:bg-primary data-[state=active]:text-white rounded-md transition-all">Impact Matrix</TabsTrigger>
-                </TabsList>
-              </div>
-
-              <TabsContent value="spatial" className="flex-1 m-0 p-0 h-full flex flex-col overflow-auto custom-scrollbar">
-                <div className="bg-white relative flex flex-col min-h-full">
-                  <div className="absolute inset-0 opacity-5" style={{ backgroundImage: 'radial-gradient(ellipse at 30% 40%, rgba(16,185,129,0.3) 0%, transparent 60%), radial-gradient(ellipse at 70% 70%, rgba(239,68,68,0.2) 0%, transparent 50%)' }} />
-                  <div className="absolute inset-0" style={{ backgroundImage: 'linear-gradient(rgba(0,0,0,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(0,0,0,0.02) 1px, transparent 1px)', backgroundSize: '32px 32px' }} />
-                  
-                  <div className="relative z-10 p-4 flex flex-col gap-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                        <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Geo-Spatial Reconstruction</span>
-                      </div>
-                      <Badge className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[8px] font-black">{selectedYear}</Badge>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      {[
-                        { label: 'Zone Coverage', val: selectedProvince === 'all' ? '100%' : 'Provincial', sub: selectedProvince === 'all' ? 'Zimbabwe National' : selectedProvince, color: 'text-emerald-700' },
-                        { label: 'Fire Density', val: realRecords.length > 50 ? 'HIGH' : realRecords.length > 20 ? 'MEDIUM' : 'LOW', sub: 'Detected Activity', color: realRecords.length > 50 ? 'text-red-600' : 'text-orange-600' },
-                        { label: 'Burn Scars', val: liveStats?.estimatedArea ? `${liveStats.estimatedArea} Ha` : '---', sub: 'Estimated', color: 'text-orange-600' },
-                        { label: 'Peak FRP', val: liveStats?.peakBrightness ? `${Math.round(liveStats.peakBrightness)} MW` : '---', sub: 'Max Intensity', color: 'text-blue-700' },
-                      ].map((m, i) => (
-                        <div key={i} className="p-3 rounded-2xl bg-zinc-50 border border-zinc-100 shadow-sm">
-                          <p className={`text-[15px] font-black ${m.color} tracking-tight`}>{m.val}</p>
-                          <p className="text-[8px] font-black text-zinc-400 uppercase tracking-widest mt-0.5">{m.label}</p>
-                          <p className="text-[8px] text-zinc-400 font-medium">{m.sub}</p>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="p-4 rounded-2xl bg-emerald-50/50 border border-emerald-100 space-y-2">
-                      <div className="flex items-center gap-2">
-                        <Globe className="h-3 w-3 text-emerald-600" />
-                        <span className="text-[9px] font-black text-emerald-700 uppercase tracking-widest">Active Archive Layer</span>
-                      </div>
-                      <p className="text-[10px] text-emerald-800/70 leading-relaxed font-semibold italic">
-                        Synthesizing historical observation data for the {selectedYear} season. Multi-spectral MODIS + VIIRS fusion active.
-                      </p>
-                    </div>
-
-                    <div className="space-y-1.5 pt-2">
-                      <p className="text-[8px] font-black text-zinc-400 uppercase tracking-widest px-1">Thermal Hotspot Distribution</p>
-                      {distribution.length > 0 ? distribution.map(([prov, pct]) => (
-                        <div key={prov as string} className="flex items-center gap-3 p-1 px-2 rounded-lg hover:bg-zinc-50 transition-colors">
-                          <span className="text-[9px] text-zinc-600 w-32 font-bold truncate uppercase tracking-tight">{prov}</span>
-                          <div className="flex-1 h-1.5 bg-zinc-100 rounded-full overflow-hidden shadow-inner">
-                            <div className="h-full bg-gradient-to-r from-emerald-500 to-emerald-700 rounded-full" style={{ width: `${pct}%` }} />
-                          </div>
-                          <span className="text-[9px] font-black text-emerald-700 w-8 text-right">{pct}%</span>
-                        </div>
-                      )) : (
-                        <div className="text-center py-4 text-[10px] text-zinc-400 font-bold uppercase tracking-widest">No Distribution Data</div>
-                      )}
-                    </div>
-
-                    <Button
-                      onClick={handleSyncGEE}
-                      disabled={isSyncingGEE}
-                      className="mt-auto h-10 w-full rounded-2xl bg-zinc-900 hover:bg-zinc-800 text-white font-black uppercase tracking-[0.2em] text-[9px] shadow-lg transition-all active:scale-95"
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader className="bg-zinc-50 border-b border-zinc-200">
+                <TableRow className="hover:bg-transparent border-none">
+                  <TableHead className="text-xs font-semibold text-zinc-600 py-3 pl-5">
+                    Record ID
+                  </TableHead>
+                  <TableHead className="text-xs font-semibold text-zinc-600 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("timestamp")}
+                      className="inline-flex items-center gap-1 hover:text-zinc-900"
                     >
-                      {isSyncingGEE ? <><RefreshCw className="mr-2 h-3 w-3 animate-spin" />Syncing GEE...</> : <><Globe className="mr-2 h-3 w-3" />Activate Spatial Link</>}
-                    </Button>
-                  </div>
-                </div>
-              </TabsContent>
-
-              <TabsContent value="stats" className="flex-1 m-0 p-4 space-y-4 bg-white h-full overflow-auto custom-scrollbar">
-                <div className="space-y-3">
-                   <div className="flex items-center justify-between">
-                     <span className="text-[9px] font-black uppercase tracking-widest text-zinc-400">Seasonal Aggregate</span>
-                     <Badge className="bg-emerald-50 text-emerald-700 border-emerald-100 text-[8px] font-black uppercase">Consolidated</Badge>
-                   </div>
-                   <div className="h-[130px] w-full bg-zinc-50 rounded-2xl border border-zinc-100 p-4 shadow-inner">
-                      <ResponsiveContainer width="100%" height="100%">
-                         <AreaChart data={trends.slice(-12)}>
-                            <defs>
-                               <linearGradient id="colorArea" x1="0" y1="0" x2="0" y2="1">
-                                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.2}/>
-                                  <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
-                               </linearGradient>
-                            </defs>
-                            <Area type="monotone" dataKey="area_km2" stroke="#10b981" strokeWidth={2.5} fillOpacity={1} fill="url(#colorArea)" />
-                         </AreaChart>
-                      </ResponsiveContainer>
-                   </div>
-                   <div className="grid grid-cols-2 gap-2">
-                      <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-100 flex flex-col gap-0.5">
-                         <span className="text-[8px] font-black text-zinc-400 uppercase tracking-widest">Baseline Variance</span>
-                         <span className="text-[16px] font-black text-red-600 tracking-tighter">
-                            {currentYearData && avgArea > 0 ? ((currentYearData.area_km2 - avgArea) / avgArea * 100).toFixed(1) : '0'}% ↑
-                         </span>
-                         <div className="h-1 w-full bg-zinc-200 rounded-full mt-2 overflow-hidden">
-                           <div className="h-full bg-orange-500 w-2/3 shadow-[0_0_8px_rgba(239,68,68,0.5)]" />
-                         </div>
-                      </div>
-                      <div className="p-3 rounded-2xl bg-zinc-50 border border-zinc-100 flex flex-col gap-0.5 shadow-sm">
-                         <span className="text-[8px] font-black text-zinc-400 uppercase tracking-widest">Neural Link</span>
-                         <span className="text-[16px] font-black text-emerald-600 tracking-tighter uppercase">Optimized</span>
-                         <div className="flex gap-1 mt-2">
-                           <div className="h-1 flex-1 bg-emerald-500 rounded-full" />
-                           <div className="h-1 flex-1 bg-emerald-500/40 rounded-full" />
-                           <div className="h-1 flex-1 bg-emerald-500/20 rounded-full" />
-                         </div>
-                      </div>
-                   </div>
-                </div>
-
-                <Separator className="opacity-40" />
-
-                <div className="space-y-3">
-                   <span className="text-[9px] font-black uppercase tracking-widest text-zinc-400">Strategic Directives</span>
-                   <div className="space-y-2">
-                      {[
-                        { title: 'Asset Reallocation', desc: '15% of provincial response assets diverted to critical corridors.', icon: Zap, color: 'text-red-600', bg: 'bg-red-50' },
-                        { title: 'Biomass Reduction', desc: 'Mandatory firebreak deployment in high-density forest fringe zones.', icon: Layers, color: 'text-orange-600', bg: 'bg-orange-50' },
-                        { title: 'Sentinel Sync', desc: 'Handshake complete with GEE clusters for spatial asset verification.', icon: ShieldCheck, color: 'text-emerald-700', bg: 'bg-emerald-50' },
-                      ].map((item, idx) => (
-                        <div key={idx} className="flex gap-4 group cursor-pointer p-3 rounded-2xl border border-zinc-100 hover:border-emerald-200 hover:bg-emerald-50/30 transition-all shadow-sm">
-                           <div className={`h-9 w-9 rounded-xl ${item.bg} flex items-center justify-center shrink-0 shadow-inner`}>
-                              <item.icon className={cn("h-4 w-4", item.color)} />
-                           </div>
-                           <div className="space-y-0.5">
-                              <h4 className="text-[10px] font-black uppercase text-zinc-800 leading-none">{item.title}</h4>
-                              <p className="text-[9px] leading-snug text-zinc-500 font-semibold">{item.desc}</p>
-                           </div>
-                        </div>
-                      ))}
-                   </div>
-                </div>
-
-                <div className="mt-auto pt-6">
-                  <div className="p-5 rounded-3xl bg-zinc-50 border border-zinc-200 space-y-4 shadow-sm relative overflow-hidden group">
-                     {/* Clear Background */}
-                     <div className="relative z-10">
-                       <div className="flex items-center gap-2 mb-2">
-                          <div className="h-2 w-2 rounded-full bg-orange-500 animate-pulse" />
-                          <span className="text-[9px] font-black uppercase tracking-[0.2em] text-red-600">Command Intervention</span>
-                       </div>
-                       <p className="text-[10px] leading-relaxed text-zinc-500 font-bold italic">
-                          "Archive analysis identifies a high-density recurring thermal cluster. Strategic policy intervention is required to mitigate future seasonal escalations."
-                       </p>
-                       <Button 
-                        onClick={() => setShowDirectiveDialog(true)}
-                        className="w-full mt-4 h-10 text-[10px] font-black uppercase tracking-[0.2em] bg-red-600 text-white hover:bg-red-700 transition-all shadow-md active:scale-95 border-none rounded-xl"
-                       >
-                          Issue Strategic Directive
-                       </Button>
-                     </div>
-                  </div>
-                </div>
-              </TabsContent>
-            </Tabs>
+                      Date <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </TableHead>
+                  <TableHead className="text-xs font-semibold text-zinc-600 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("province")}
+                      className="inline-flex items-center gap-1 hover:text-zinc-900"
+                    >
+                      Province <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </TableHead>
+                  <TableHead className="text-xs font-semibold text-zinc-600 py-3">
+                    District
+                  </TableHead>
+                  <TableHead className="text-xs font-semibold text-zinc-600 py-3">Sensor</TableHead>
+                  <TableHead className="text-right text-xs font-semibold text-zinc-600 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("frp")}
+                      className="inline-flex items-center gap-1 hover:text-zinc-900 ml-auto"
+                    >
+                      FRP (MW) <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </TableHead>
+                  <TableHead className="text-right text-xs font-semibold text-zinc-600 py-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort("confidence")}
+                      className="inline-flex items-center gap-1 hover:text-zinc-900 ml-auto"
+                    >
+                      Confidence <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </TableHead>
+                  <TableHead className="text-center text-xs font-semibold text-zinc-600 py-3">
+                    Severity
+                  </TableHead>
+                  <TableHead className="w-10 pr-5" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {paginatedRecords.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={9} className="py-12 text-center text-xs text-zinc-500">
+                      {isSearching
+                        ? "Loading archived fire records…"
+                        : "No fire records match the selected filters."}
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  paginatedRecords.map((inc, index) => (
+                    <TableRow
+                      key={inc.id ? `${inc.id}-${index}` : `record-${index}`}
+                      onClick={() => setInspectedRecord(inc)}
+                      className="group hover:bg-zinc-50 transition-colors border-b border-zinc-100 cursor-pointer"
+                    >
+                      <TableCell className="font-mono font-medium text-xs pl-5 text-zinc-700">
+                        {inc.id ? String(inc.id).slice(0, 8).toUpperCase() : "—"}
+                      </TableCell>
+                      <TableCell className="text-xs text-zinc-600 tabular-nums">
+                        {inc.date}
+                      </TableCell>
+                      <TableCell className="text-xs font-medium text-zinc-900">
+                        {inc.province}
+                      </TableCell>
+                      <TableCell className="text-xs text-zinc-600">{inc.district}</TableCell>
+                      <TableCell className="text-xs text-zinc-600">{inc.sensor}</TableCell>
+                      <TableCell className="text-right font-semibold text-xs text-zinc-900 tabular-nums">
+                        {inc.frp.toFixed(1)}
+                      </TableCell>
+                      <TableCell className="text-right text-xs text-zinc-700 tabular-nums">
+                        {inc.confidence}%
+                      </TableCell>
+                      <TableCell className="text-center">
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "text-[11px] font-medium px-2 py-0 h-5",
+                            inc.severity === "Extreme"
+                              ? "border-red-300 text-red-700 bg-red-50"
+                              : inc.severity === "Severe"
+                              ? "border-orange-300 text-orange-700 bg-orange-50"
+                              : "border-emerald-300 text-primary bg-emerald-50"
+                          )}
+                        >
+                          {inc.severity}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="pr-5 text-right">
+                        <ChevronRight className="h-4 w-4 text-zinc-400 group-hover:text-primary inline" />
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
           </div>
 
-      {/* Tactical Inspection Side-sheet */}
+          {/* Pagination Footer */}
+          {processedRecords.length > 0 && (
+            <div className="px-5 py-3 border-t border-zinc-200 bg-zinc-50/60 flex items-center justify-between text-xs text-zinc-600">
+              <span className="tabular-nums">
+                Showing {(page - 1) * PAGE_SIZE + 1}–
+                {Math.min(page * PAGE_SIZE, processedRecords.length)} of{" "}
+                {processedRecords.length.toLocaleString()} records
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="h-8 px-2.5 text-xs bg-white border-zinc-300"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5 mr-1" />
+                  Previous
+                </Button>
+                <span className="text-xs font-medium text-zinc-700 tabular-nums px-1">
+                  Page {page} of {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="h-8 px-2.5 text-xs bg-white border-zinc-300"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Clean Record Inspection Side Sheet */}
       <Sheet open={!!inspectedRecord} onOpenChange={(open) => !open && setInspectedRecord(null)}>
-        <SheetContent className="w-[400px] sm:w-[550px] bg-white border-l border-zinc-200 p-0 overflow-y-auto">
+        <SheetContent className="w-full sm:w-[500px] bg-white border-l border-zinc-300 p-0 overflow-y-auto">
           {inspectedRecord && (
             <div className="flex flex-col h-full">
-              <div className="relative h-64 w-full overflow-hidden">
-                <FireMap 
-                  style="satellite" 
-                  zoom={12} 
-                  className="h-full w-full grayscale-[0.2] contrast-[1.1]"
-                  activeLayers={{
-                    fires: true,
-                    burned: true,
-                    provinces: true,
-                    districts: true
-                  }}
-                  center={[inspectedRecord.longitude || 30.0, inspectedRecord.latitude || -19.0]}
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-white via-white/20 to-transparent" />
-                <div className="absolute bottom-6 left-8 right-8">
-                  <Badge className="mb-3 bg-zinc-900 text-white font-black uppercase text-[9px] tracking-[0.2em] border-none px-3 h-6">Archival Intelligence</Badge>
-                  <h2 className="text-3xl font-black text-zinc-900 tracking-tighter uppercase leading-none">{inspectedRecord.id}</h2>
-                  <div className="flex items-center gap-4 mt-2 text-zinc-500 font-black text-[10px] uppercase tracking-widest">
-                    <span className="flex items-center gap-1.5 bg-zinc-100 px-2 py-0.5 rounded-full"><Calendar className="h-3 w-3 text-emerald-600" /> {inspectedRecord.date}</span>
-                    <span className="flex items-center gap-1.5 bg-zinc-100 px-2 py-0.5 rounded-full"><MapPin className="h-3 w-3 text-emerald-600" /> {inspectedRecord.district}</span>
+              <SheetHeader className="px-6 py-4 bg-zinc-50 border-b border-zinc-200">
+                <SheetTitle className="text-base font-heading font-bold text-zinc-900 flex items-center gap-2">
+                  <Flame className="h-4 w-4 text-orange-600" />
+                  Observation {String(inspectedRecord.id || "").slice(0, 8).toUpperCase()}
+                </SheetTitle>
+                <SheetDescription className="text-xs text-zinc-500">
+                  {[
+                    inspectedRecord.district && inspectedRecord.district !== "—"
+                      ? inspectedRecord.district
+                      : null,
+                    inspectedRecord.province || "Zimbabwe",
+                  ]
+                    .filter(Boolean)
+                    .join(", ")}{" "}
+                  · {inspectedRecord.date}
+                </SheetDescription>
+              </SheetHeader>
+
+              {inspectedRecord.latitude !== null && inspectedRecord.longitude !== null ? (
+                <div className="h-56 w-full border-b border-zinc-200 relative">
+                  <FireMap
+                    key={inspectedRecord.id}
+                    style="satellite"
+                    zoom={11}
+                    className="h-full w-full"
+                    activeLayers={{
+                      fires: true,
+                      provinces: true,
+                      districts: true,
+                    }}
+                    hotspots={[
+                      {
+                        latitude: inspectedRecord.latitude,
+                        longitude: inspectedRecord.longitude,
+                        frp: inspectedRecord.frp,
+                        confidence: inspectedRecord.confidence,
+                        sensor: inspectedRecord.sensor,
+                      },
+                    ]}
+                    center={[inspectedRecord.longitude, inspectedRecord.latitude]}
+                  />
+                </div>
+              ) : (
+                <div className="px-6 py-4 bg-zinc-50 border-b border-zinc-200 text-xs text-zinc-500">
+                  Spatial coordinates were not stored for this archived record.
+                </div>
+              )}
+
+              <div className="p-6 space-y-5 flex-1">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3 rounded-md bg-zinc-50 border border-zinc-200">
+                    <span className="text-[11px] text-zinc-500 block">Fire Radiative Power</span>
+                    <span className="text-lg font-heading font-bold text-orange-700 tabular-nums">
+                      {inspectedRecord.frp.toFixed(1)} MW
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-md bg-zinc-50 border border-zinc-200">
+                    <span className="text-[11px] text-zinc-500 block">Sensor Platform</span>
+                    <span className="text-sm font-semibold text-zinc-900">
+                      {inspectedRecord.sensor}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-md bg-zinc-50 border border-zinc-200">
+                    <span className="text-[11px] text-zinc-500 block">Confidence</span>
+                    <span className="text-sm font-semibold text-zinc-900 tabular-nums">
+                      {inspectedRecord.confidence}%
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-md bg-zinc-50 border border-zinc-200">
+                    <span className="text-[11px] text-zinc-500 block">Severity</span>
+                    <span className="text-sm font-semibold text-zinc-900">
+                      {inspectedRecord.severity}
+                    </span>
                   </div>
                 </div>
-              </div>
 
-              <div className="p-8 space-y-8 bg-white">
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="p-5 rounded-3xl bg-zinc-50 border border-zinc-100 shadow-inner">
-                    <div className="text-[9px] font-black text-orange-600 uppercase tracking-widest mb-1.5">Radiative Power</div>
-                    <div className="text-2xl font-black text-zinc-900 tabular-nums leading-none">{inspectedRecord.frp} MW</div>
-                  </div>
-                  <div className="p-5 rounded-3xl bg-zinc-50 border border-zinc-100 shadow-inner">
-                    <div className="text-[9px] font-black text-emerald-600 uppercase tracking-widest mb-1.5">Observation Node</div>
-                    <div className="text-2xl font-black text-zinc-900 uppercase leading-none">{inspectedRecord.sensor.split(' ')[0]}</div>
-                  </div>
+                <div className="p-3.5 rounded-md bg-zinc-50 border border-zinc-200 flex items-center justify-between text-xs">
+                  <span className="text-zinc-500 flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 text-primary" />
+                    Coordinates
+                  </span>
+                  <span className="font-mono font-medium text-zinc-800 tabular-nums">
+                    {inspectedRecord.latitude
+                      ? `${Number(inspectedRecord.latitude).toFixed(4)}°, ${Number(
+                          inspectedRecord.longitude
+                        ).toFixed(4)}°`
+                      : "Not recorded"}
+                  </span>
                 </div>
 
-                <div className="space-y-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <h3 className="text-[10px] font-black uppercase tracking-[0.3em] text-zinc-400">Historical Assessment</h3>
-                  </div>
-                  <p className="text-sm leading-relaxed text-zinc-600 font-semibold italic">
-                    This anomaly was identified as a <span className="text-red-600 font-black tracking-tight">{inspectedRecord.severity} severity</span> outbreak within the <span className="text-zinc-900 font-black">{inspectedRecord.vegetation}</span> sector of {inspectedRecord.location}. High-confidence thermal telemetry from {inspectedRecord.sensor} confirmed persistent fire-front activity during the {selectedYear} seasonal peak.
-                  </p>
-                </div>
+                <Separator />
 
-                <Separator className="bg-zinc-100" />
-
-                <div className="space-y-4 pt-4">
-                  <ExportButton 
-                    data={mapToDossier(`TACTICAL INSPECTION: ${inspectedRecord.id}`)}
-                    fileName={`Dossier-${inspectedRecord.id}.pdf`}
+                <div className="flex items-center gap-2.5">
+                  <ExportButton
+                    data={mapToReport()}
+                    fileName={`Observation-${String(inspectedRecord.id || "").slice(0, 8)}.pdf`}
                     variant="default"
                     showText
-                    label="Synthesize Intelligence Dossier"
-                    className="w-full h-14 bg-zinc-900 hover:bg-zinc-800 text-white font-black uppercase tracking-[0.2em] rounded-3xl shadow-xl transition-all active:scale-95 border-none"
+                    label="Export PDF Report"
+                    className="flex-1 h-9 bg-primary hover:bg-primary/90 text-white text-xs font-semibold rounded-md"
                   />
-                  <Button variant="ghost" className="w-full h-12 text-zinc-400 font-black uppercase tracking-widest text-[9px] hover:bg-zinc-50 rounded-2xl" onClick={() => setInspectedRecord(null)}>
-                    Decommission View
+                  <Button
+                    variant="outline"
+                    className="h-9 px-4 text-xs border-zinc-300"
+                    onClick={() => setInspectedRecord(null)}
+                  >
+                    Close
                   </Button>
                 </div>
               </div>
@@ -689,68 +828,6 @@ export default function HistoryPage() {
           )}
         </SheetContent>
       </Sheet>
-
-      {/* Strategic Directive Dialog */}
-      <Dialog open={showDirectiveDialog} onOpenChange={setShowDirectiveDialog}>
-         <DialogContent className="max-w-xl bg-white border-none p-0 overflow-hidden rounded-3xl shadow-2xl">
-            <div className="bg-gradient-to-br from-red-600 via-red-700 to-zinc-900 p-10 relative overflow-hidden">
-              <div className="absolute top-0 right-0 p-4 opacity-10 rotate-12">
-                <ShieldAlert className="h-32 w-32 text-white" />
-              </div>
-              <DialogTitle className="text-4xl font-black tracking-tighter uppercase text-white flex items-center gap-4 leading-none relative z-10">
-                 <Zap className="h-10 w-10 text-white fill-white" />
-                 Issue Directive
-              </DialogTitle>
-              <DialogDescription className="text-white/80 font-black text-sm mt-4 leading-tight uppercase tracking-widest relative z-10">
-                 Broadcasting operational intervention to regional command nodes.
-              </DialogDescription>
-            </div>
-            
-            <div className="p-10 space-y-10">
-               <div className="grid grid-cols-2 gap-6">
-                 <div className="p-5 rounded-3xl bg-zinc-50 border border-zinc-100 space-y-1.5 shadow-inner">
-                    <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Directive Code</span>
-                    <p className="text-lg font-black text-zinc-900 tracking-widest uppercase leading-none">STRAT-FIRE-{selectedYear}</p>
-                 </div>
-                 <div className="p-5 rounded-3xl bg-zinc-50 border border-zinc-100 space-y-1.5 shadow-inner">
-                    <span className="text-[9px] font-black text-zinc-400 uppercase tracking-widest">Auth Level</span>
-                    <p className="text-lg font-black text-emerald-600 tracking-widest uppercase leading-none">COMMAND-ALPHA</p>
-                 </div>
-               </div>
-
-               <div className="space-y-4">
-                  <label className="text-[10px] font-black uppercase text-zinc-400 tracking-widest px-1 flex items-center gap-2">
-                    <FileText className="h-4 w-4 text-emerald-600" /> Policy Payload
-                  </label>
-                  <div className="p-8 rounded-[2rem] bg-zinc-50 border border-zinc-100 text-[13px] font-semibold text-zinc-600 leading-relaxed italic shadow-inner">
-                     "Neural analysis of the {selectedYear} season mandates reallocation of response assets to identified critical corridors. Mandatory biomass reduction protocols are activated for all forest fringe zones."
-                  </div>
-               </div>
-
-               <div className="flex gap-4 pt-4">
-                  <Button variant="ghost" className="flex-1 h-14 rounded-2xl text-zinc-400 font-black uppercase tracking-widest text-[10px] hover:bg-zinc-50" onClick={() => setShowDirectiveDialog(false)}>
-                    Abort Operation
-                  </Button>
-                  <Button 
-                    className="flex-1 h-14 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-black uppercase tracking-[0.2em] text-[10px] shadow-xl shadow-red-600/30 border-none transition-all active:scale-95"
-                    onClick={() => {
-                      setShowDirectiveDialog(false)
-                      toast.success("Directive Broadcasted Successfully", {
-                        description: "All regional command nodes have acknowledged the policy intervention.",
-                        icon: <ShieldCheck className="h-4 w-4 text-emerald-500" />,
-                        duration: 5000
-                      })
-                    }}
-                  >
-                    Confirm & Broadcast
-                  </Button>
-               </div>
-            </div>
-         </DialogContent>
-      </Dialog>
-        </div>
-      </div>
     </div>
   )
 }
-

@@ -300,12 +300,13 @@ export function FireMap({
         }
 
         if (def.type === 'line') {
-          m.addLayer({ id: layerId, type: 'line', source: sourceId, paint: { 'line-color': def.color, 'line-width': 1.5, 'line-opacity': isVisible ? (layerOpacities[key] ?? def.opacity) : 0 } })
+          const lineWidth = key === 'provinces' ? 2.2 : key === 'districts' ? 1.5 : 1.1
+          m.addLayer({ id: layerId, type: 'line', source: sourceId, paint: { 'line-color': def.color, 'line-width': lineWidth, 'line-opacity': isVisible ? (layerOpacities[key] ?? def.opacity) : 0 } })
         } else if (def.type === 'fill') {
           m.addLayer({ id: layerId, type: 'fill', source: sourceId, paint: { 'fill-color': def.color, 'fill-opacity': isVisible ? (layerOpacities[key] ?? def.opacity) : 0 } })
           if (key === 'parks') {
             const outlineOpacity = isVisible ? Math.min(1, (layerOpacities[key] ?? def.opacity) * 2.5) : 0
-            m.addLayer({ id: `${layerId}-outline`, type: 'line', source: sourceId, paint: { 'line-color': def.color, 'line-width': 1, 'line-opacity': outlineOpacity } })
+            m.addLayer({ id: `${layerId}-outline`, type: 'line', source: sourceId, paint: { 'line-color': def.color, 'line-width': 1.6, 'line-opacity': outlineOpacity } })
           }
         } else if (def.type === 'circle') {
           m.addLayer({ id: layerId, type: 'circle', source: sourceId, paint: { 'circle-radius': 3, 'circle-color': def.color, 'circle-opacity': isVisible ? (layerOpacities[key] ?? def.opacity) : 0 } })

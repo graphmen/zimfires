@@ -86,7 +86,7 @@
 }
 
 :root {
-  --background: #fafafa;
+  --background: #f3f4f6;
   --foreground: #09090b;
   --card: #ffffff;
   --card-foreground: #09090b;
@@ -94,36 +94,36 @@
   --popover-foreground: #09090b;
   --primary: #235823; /* Authentic Emerald Branding */
   --primary-foreground: #ffffff;
-  --secondary: #f4f4f5; /* Light Zinc Secondary */
+  --secondary: #e4e4e7; /* Crisp Zinc Secondary */
   --secondary-foreground: #09090b;
   --muted: #f4f4f5;
-  --muted-foreground: #71717a;
+  --muted-foreground: #52525b;
   --accent: #f4f4f5;
   --accent-foreground: #09090b;
   --destructive: #ea580c; /* Tactical Orange for Alerts */
   --destructive-foreground: #fafafa;
-  --border: #e4e4e7;
-  --input: #e4e4e7;
+  --border: #d4d4d8;
+  --input: #d4d4d8;
   --ring: #235823;
   --chart-1: #235823;
   --chart-2: #ea580c;
   --chart-3: #10b981;
   --chart-4: #f97316;
   --chart-5: #27272a;
-  --radius: 0.75rem;
+  --radius: 0.625rem;
   --sidebar-background: #ffffff;
   --sidebar-foreground: #27272a;
   --sidebar-primary: #235823;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #f4f4f5;
   --sidebar-accent-foreground: #09090b;
-  --sidebar-border: #e4e4e7;
+  --sidebar-border: #d4d4d8;
   --sidebar-ring: #235823;
 }
 
 /* Force light mode variables even if .dark class is present to satisfy "totally remove dark colour" */
 .dark {
-  --background: #fafafa;
+  --background: #f3f4f6;
   --foreground: #09090b;
   --card: #ffffff;
   --card-foreground: #09090b;
@@ -131,16 +131,16 @@
   --popover-foreground: #09090b;
   --primary: #235823;
   --primary-foreground: #ffffff;
-  --secondary: #f4f4f5;
+  --secondary: #e4e4e7;
   --secondary-foreground: #09090b;
   --muted: #f4f4f5;
-  --muted-foreground: #71717a;
+  --muted-foreground: #52525b;
   --accent: #f4f4f5;
   --accent-foreground: #09090b;
   --destructive: #ea580c;
   --destructive-foreground: #fafafa;
-  --border: #e4e4e7;
-  --input: #e4e4e7;
+  --border: #d4d4d8;
+  --input: #d4d4d8;
   --ring: #235823;
   --sidebar-background: #ffffff;
   --sidebar-foreground: #27272a;
@@ -148,7 +148,7 @@
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #f4f4f5;
   --sidebar-accent-foreground: #09090b;
-  --sidebar-border: #e4e4e7;
+  --sidebar-border: #d4d4d8;
   --sidebar-ring: #235823;
 }
 

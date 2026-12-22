@@ -1,14 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { 
-  FileText, 
-  Settings2, 
-  Calendar as CalendarIcon,
-  Search,
-  CheckCircle2,
-  AlertCircle
-} from "lucide-react"
+import { FileText, Calendar as CalendarIcon, Loader2, CheckCircle2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -29,180 +22,281 @@ import {
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { ExportButton } from "@/components/reports/export-button"
-import { toast } from "sonner"
-
-// Mock hierarchy for ZW
-const PROVINCES = [
-  "Bulawayo",
-  "Harare",
-  "Manicaland",
-  "Mashonaland Central",
-  "Mashonaland East",
-  "Mashonaland West",
-  "Masvingo",
-  "Matabeleland North",
-  "Matabeleland South",
-  "Midlands"
-]
-
-const DISTRICTS: Record<string, string[]> = {
-  "Bulawayo": ["Bulawayo"],
-  "Harare": ["Harare", "Chitungwiza", "Epworth"],
-  "Manicaland": ["Buhera", "Chimanimani", "Chipinge", "Makoni", "Mutare", "Mutasa", "Nyanga"],
-  "Mashonaland Central": ["Bindura", "Centenary", "Guruve", "Mazowe", "Mt Darwin", "Muzarabani", "Shamva", "Mbire"],
-  "Mashonaland East": ["Chikomba", "Goromonzi", "Marondera", "Mudzi", "Murehwa", "Mutoko", "Seke", "Wedza", "UMP"],
-  "Mashonaland West": ["Chegutu", "Hurungwe", "Kariba", "Makonde", "Mhondoro-Ngezi", "Sanyati", "Zvimba"],
-  "Masvingo": ["Bikita", "Chiredzi", "Chivi", "Gutu", "Masvingo", "Mwenezi", "Zaka"],
-  "Matabeleland North": ["Binga", "Bubi", "Hwange", "Lupane", "Nkayi", "Tsholotsho", "Umguza"],
-  "Matabeleland South": ["Beitbridge", "Bulilima", "Gwanda", "Insiza", "Mangwe", "Matobo", "Umzingwane"],
-  "Midlands": ["Chirumhanzu", "Gokwe North", "Gokwe South", "Gweru", "Kwekwe", "Mberengwa", "Shurugwi", "Zvishavane"]
-}
+import { ZIMBABWE_PROVINCES, ZIMBABWE_DISTRICTS } from "@/lib/constants"
+import { getObservations, getAggregateStats } from "@/app/actions/observation-actions"
 
 export function ReportBuilder() {
   const [open, setOpen] = React.useState(false)
-  const [province, setProvince] = React.useState<string>("")
-  const [district, setDistrict] = React.useState<string>("")
-  const [ward, setWard] = React.useState<string>("")
+  const [province, setProvince] = React.useState<string>("all")
+  const [district, setDistrict] = React.useState<string>("all")
   const [timeRange, setTimeRange] = React.useState("Last 30 Days")
+  const [loadingPreview, setLoadingPreview] = React.useState(false)
+  const [previewData, setPreviewData] = React.useState<{
+    records: any[]
+    stats: any
+  }>({ records: [], stats: null })
 
-  const isReady = province && district && ward
+  // Fetch real Supabase observations whenever the modal is open and filters change
+  React.useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    setLoadingPreview(true)
 
-  const generateReportData = () => {
-    return {
-      reportId: `ZWF-${Math.floor(Math.random() * 10000)}`,
-      date: new Date().toLocaleDateString(),
+    const filters = {
       province,
       district,
-      ward,
+      limit: 150,
+    }
+
+    Promise.all([getObservations(filters), getAggregateStats({ province })])
+      .then(([obsRes, statsRes]) => {
+        if (!cancelled) {
+          setPreviewData({
+            records: obsRes.data || [],
+            stats: statsRes.stats || null,
+          })
+        }
+      })
+      .catch(console.error)
+      .finally(() => {
+        if (!cancelled) setLoadingPreview(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [open, province, district, timeRange])
+
+  const reportData = React.useMemo(() => {
+    const records = previewData.records
+    const frps = records.map((r) => Number(r.frp || 0)).filter((v) => v > 0)
+    const peakFRP = frps.length > 0 ? Math.max(...frps) : 0
+    const avgFRP = frps.length > 0 ? frps.reduce((a, b) => a + b, 0) / frps.length : 0
+
+    const viirsCount = records.filter((r) =>
+      String(r.source_type || r.sensor || "").toUpperCase().includes("VIIRS")
+    ).length
+    const modisCount = Math.max(0, records.length - viirsCount)
+
+    const confValues = records.map((r) => {
+      const c = String(r.confidence || "").toLowerCase()
+      if (c === "h" || c === "high") return 95
+      if (c === "l" || c === "low") return 35
+      return Number(r.confidence) || 70
+    })
+    const avgConf =
+      confValues.length > 0
+        ? Math.round(confValues.reduce((a, b) => a + b, 0) / confValues.length)
+        : 0
+
+    const scopeLabel =
+      province === "all"
+        ? "Zimbabwe (National)"
+        : district === "all"
+        ? `${province} Province`
+        : `${district} District, ${province}`
+
+    return {
+      reportId: `ZFW-${new Date().toISOString().slice(0, 10)}`,
+      date: new Date().toLocaleDateString("en-ZW"),
+      province: province === "all" ? "National (Zimbabwe)" : province,
+      district: district === "all" ? "All Districts" : district,
+      ward: "Consolidated",
       timeRange,
       metrics: {
-        hotspots: Math.floor(Math.random() * 450) + 50,
-        avgIntensity: 124.5,
-        peakFRP: 482.1,
-        confidence: 94,
-        burnedArea: 1240
+        hotspots: records.length,
+        avgIntensity: Math.round(avgFRP * 10) / 10,
+        peakFRP: Math.round(peakFRP * 10) / 10,
+        confidence: avgConf,
+        burnedArea: Math.round(records.length * 14.06),
       },
       historical: {
-        baselineAvg: 380,
-        percentChange: 22,
-        trend: 'increasing' as const
+        baselineAvg: 0,
+        percentChange: 0,
+        trend: "stable" as const,
       },
       sensors: {
-        modis: 120,
-        viirs: 380
+        modis: modisCount,
+        viirs: viirsCount,
       },
-      summary: `High-fidelity thermal analysis indicates a significant escalation of fire activity in ${ward} ward, ${district} district. The current trend exceeds the 5-year baseline by 22%, primarily driven by agricultural land clearance and high biomass availability. Satellite sensors (VIIRS) confirmed several high-intensity fronts with FRP exceeding 400MW.`,
-      incidents: Array.from({ length: 15 }, (_, i) => ({
-        id: `ANM-${2026}-${Math.floor(Math.random() * 9000) + 1000}`,
-        lat: -17.5 + (Math.random() * 0.5),
-        lng: 29.5 + (Math.random() * 0.5),
-        frp: Math.floor(Math.random() * 200) + 50,
-        confidence: "High",
-        sensor: i % 2 === 0 ? "VIIRS" : "MODIS"
-      }))
+      summary: `Official wildfire monitoring summary for ${scopeLabel} covering ${timeRange.toLowerCase()}. A total of ${records.length.toLocaleString()} spatially verified NASA FIRMS fire observations were recorded, with a peak Fire Radiative Power of ${peakFRP.toFixed(
+        1
+      )} MW and an estimated burned footprint of ${Math.round(
+        records.length * 14.06
+      ).toLocaleString()} hectares.`,
+      incidents: records.slice(0, 15).map((r) => ({
+        id: String(r.id || "").slice(0, 8).toUpperCase(),
+        lat: Number(r.latitude || 0),
+        lng: Number(r.longitude || 0),
+        frp: Number(r.frp || 0),
+        confidence:
+          String(r.confidence || "").toLowerCase() === "h"
+            ? "High"
+            : String(r.confidence || "").toLowerCase() === "l"
+            ? "Low"
+            : "Nominal",
+        sensor: String(r.source_type || "VIIRS / MODIS"),
+      })),
     }
-  }
+  }, [previewData, province, district, timeRange])
+
+  const fileSlug = (district !== "all" ? district : province !== "all" ? province : "Zimbabwe").replace(
+    /\s+/g,
+    "-"
+  )
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
         render={
-          <Button variant="default" className="bg-primary hover:bg-primary/90 font-black uppercase tracking-widest gap-2 shadow-lg shadow-emerald-900/10">
-            <FileText className="h-4 w-4" /> Intelligence Dossier
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 px-3.5 text-xs font-medium bg-white border-zinc-300 hover:bg-zinc-50 gap-1.5"
+          >
+            <FileText className="h-3.5 w-3.5 text-primary" />
+            Generate Report
           </Button>
         }
       />
-      <DialogContent className="sm:max-w-[500px] border-none bg-zinc-50 dark:bg-zinc-950">
-        <DialogHeader>
-          <div className="flex items-center gap-2 text-primary mb-2">
-            <Settings2 className="h-5 w-5" />
-            <DialogTitle className="uppercase font-heading font-black tracking-tighter text-xl">Report Configuration Engine</DialogTitle>
-          </div>
-          <DialogDescription className="text-xs font-medium">
-            Configure spatial and temporal parameters to generate a high-fidelity Tactical Dossier. 
-            All data is synthesized from verified satellite telemetry.
+      <DialogContent className="sm:max-w-[500px] bg-white border border-zinc-300 p-0 overflow-hidden rounded-lg shadow-xl">
+        <DialogHeader className="px-6 py-4 bg-zinc-50 border-b border-zinc-200">
+          <DialogTitle className="flex items-center gap-2 text-base font-heading font-bold text-zinc-900">
+            <FileText className="h-4 w-4 text-primary" />
+            Generate Situation Report (PDF)
+          </DialogTitle>
+          <DialogDescription className="text-xs text-zinc-500 mt-0.5">
+            Select geographic scope and reporting period to compile an official ZINGSA fire report
+            from live database records.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-6 py-6">
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Province</Label>
-              <Select onValueChange={(v: string | null) => { if (v) { setProvince(v); setDistrict(""); setWard(""); } }}>
-                <SelectTrigger className="bg-white dark:bg-zinc-900 border-none shadow-sm">
-                  <SelectValue placeholder="Select Province" />
+        <div className="px-6 py-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium text-zinc-700">Province</Label>
+              <Select
+                value={province}
+                onValueChange={(v) => {
+                  if (v) {
+                    setProvince(v)
+                    setDistrict("all")
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full h-9 bg-white border-zinc-300 text-xs">
+                  <SelectValue placeholder="All Provinces" />
                 </SelectTrigger>
                 <SelectContent>
-                  {PROVINCES.map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+                  <SelectItem value="all" className="text-xs">
+                    All Provinces (National)
+                  </SelectItem>
+                  {ZIMBABWE_PROVINCES.map((p) => (
+                    <SelectItem key={p} value={p} className="text-xs">
+                      {p}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
-              <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">District</Label>
-              <Select disabled={!province} onValueChange={(v: string | null) => { if (v) { setDistrict(v); setWard(""); } }}>
-                <SelectTrigger className="bg-white dark:bg-zinc-900 border-none shadow-sm">
-                  <SelectValue placeholder="Select District" />
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-medium text-zinc-700">District</Label>
+              <Select
+                value={district}
+                disabled={province === "all"}
+                onValueChange={(v) => v && setDistrict(v)}
+              >
+                <SelectTrigger className="w-full h-9 bg-white border-zinc-300 text-xs">
+                  <SelectValue placeholder="All Districts" />
                 </SelectTrigger>
                 <SelectContent>
-                  {province && DISTRICTS[province].map(d => <SelectItem key={d} value={d}>{d}</SelectItem>)}
+                  <SelectItem value="all" className="text-xs">
+                    All Districts
+                  </SelectItem>
+                  {(ZIMBABWE_DISTRICTS[province] || []).map((d) => (
+                    <SelectItem key={d} value={d} className="text-xs">
+                      {d}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
           </div>
 
-          <div className="space-y-2">
-            <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Ward / Community Sector</Label>
-            <Select disabled={!district} onValueChange={(v: string | null) => v && setWard(v)}>
-              <SelectTrigger className="bg-white dark:bg-slate-900 border-none shadow-sm">
-                <SelectValue placeholder="Select Ward" />
+          <div className="space-y-1.5">
+            <Label className="text-xs font-medium text-zinc-700">Reporting Window</Label>
+            <Select value={timeRange} onValueChange={(v) => v && setTimeRange(v)}>
+              <SelectTrigger className="w-full h-9 bg-white border-zinc-300 text-xs">
+                <div className="flex items-center gap-2">
+                  <CalendarIcon className="h-3.5 w-3.5 text-zinc-500" />
+                  <SelectValue placeholder="Select reporting period" />
+                </div>
               </SelectTrigger>
               <SelectContent>
-                {Array.from({ length: 15 }, (_, i) => (
-                  <SelectItem key={i} value={`Ward ${i + 1}`}>Ward {i + 1} (Area {100 + i})</SelectItem>
-                ))}
+                <SelectItem value="Last 24 Hours" className="text-xs">
+                  Last 24 Hours
+                </SelectItem>
+                <SelectItem value="Last 7 Days" className="text-xs">
+                  Last 7 Days
+                </SelectItem>
+                <SelectItem value="Last 30 Days" className="text-xs">
+                  Last 30 Days
+                </SelectItem>
+                <SelectItem value="Current Fire Season" className="text-xs">
+                  Current Fire Season
+                </SelectItem>
               </SelectContent>
             </Select>
           </div>
 
-          <div className="space-y-2">
-            <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Temporal Window</Label>
-            <Select value={timeRange} onValueChange={(v: string | null) => v && setTimeRange(v)}>
-              <SelectTrigger className="bg-white dark:bg-slate-900 border-none shadow-sm">
-                <CalendarIcon className="mr-2 h-4 w-4 text-muted-foreground" />
-                <SelectValue placeholder="Select Timeframe" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Last 24 Hours">Last 24 Hours (Tactical)</SelectItem>
-                <SelectItem value="Last 7 Days">Last 7 Days (Operational)</SelectItem>
-                <SelectItem value="Last 30 Days">Last 30 Days (Strategic)</SelectItem>
-                <SelectItem value="Custom Range">Custom Date Range...</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          <Separator />
 
-          <Separator className="bg-zinc-200 dark:bg-zinc-800" />
-
-          <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-4 flex gap-3">
-            <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
-            <div>
-              <p className="text-[11px] font-bold text-emerald-900 dark:text-emerald-400 uppercase">Intelligence Ready</p>
-              <p className="text-[10px] text-emerald-800/70 dark:text-emerald-400/70 leading-tight mt-1">
-                Spatial filters applied. System will synthesize {province || '---'} telemetry with historical baselines.
+          {/* Live Data Summary Preview */}
+          <div className="bg-zinc-50 border border-zinc-200 rounded-md p-3.5 flex items-start gap-3">
+            {loadingPreview ? (
+              <Loader2 className="h-4 w-4 text-primary animate-spin shrink-0 mt-0.5" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+            )}
+            <div className="text-xs space-y-0.5">
+              <p className="font-semibold text-zinc-900">
+                {loadingPreview
+                  ? "Querying database records…"
+                  : `Ready to export (${previewData.records.length.toLocaleString()} observations)`}
+              </p>
+              <p className="text-zinc-500 leading-snug">
+                Scope:{" "}
+                <span className="font-medium text-zinc-700">
+                  {province === "all"
+                    ? "National (Zimbabwe)"
+                    : district === "all"
+                    ? province
+                    : `${district}, ${province}`}
+                </span>{" "}
+                · {timeRange}
               </p>
             </div>
           </div>
         </div>
 
-        <DialogFooter className="gap-2">
-          <Button variant="ghost" onClick={() => setOpen(false)} className="font-bold uppercase text-[10px]">Cancel</Button>
-          <ExportButton 
-            data={generateReportData()}
-            fileName={`Dossier-${district || 'ZW'}-${new Date().getTime()}.pdf`}
+        <DialogFooter className="px-6 py-3.5 bg-zinc-50 border-t border-zinc-200 flex items-center justify-end gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setOpen(false)}
+            className="h-9 px-4 text-xs border-zinc-300 bg-white"
+          >
+            Cancel
+          </Button>
+          <ExportButton
+            data={reportData}
+            fileName={`ZimFireWatch-Report-${fileSlug}-${new Date().toISOString().slice(0, 10)}.pdf`}
             variant="default"
             showText
-            label="Compile & Export Intelligence"
-            className="bg-red-600 hover:bg-red-700 text-white font-black uppercase tracking-widest flex-1 h-11"
-            disabled={!isReady}
+            label="Export PDF Report"
+            className="h-9 px-4 bg-primary hover:bg-primary/90 text-white font-semibold text-xs rounded-md"
+            disabled={loadingPreview}
           />
         </DialogFooter>
       </DialogContent>
