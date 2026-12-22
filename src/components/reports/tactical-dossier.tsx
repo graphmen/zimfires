@@ -111,6 +111,14 @@ const styles = StyleSheet.create({
     borderColor: "#d4d4d8",
     borderRadius: 4,
   },
+  blockCard: {
+    padding: 10,
+    backgroundColor: "#fafafa",
+    borderWidth: 1,
+    borderColor: "#d4d4d8",
+    borderRadius: 4,
+    marginBottom: 10,
+  },
   cardLabel: {
     fontSize: 7.5,
     color: "#52525b",
@@ -404,7 +412,7 @@ export const TacticalDossier = ({ data }: TacticalDossierProps) => {
             6. Recorded Fire Detections (Top {Math.min(15, data?.incidents?.length || 0)})
           </Text>
           {!data?.incidents || data.incidents.length === 0 ? (
-            <View style={styles.card}>
+            <View style={styles.blockCard}>
               <Text style={styles.bodyText}>
                 No individual fire detection coordinates were included in this report selection.
               </Text>
@@ -445,9 +453,9 @@ export const TacticalDossier = ({ data }: TacticalDossierProps) => {
         {/* 7. Operational Posture & Recommendations */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>7. Operational Posture &amp; Recommendations</Text>
-          <View style={[styles.card, { marginBottom: 10 }]}>
+          <View style={styles.blockCard}>
             <Text style={styles.cardLabel}>Current Assessment Posture</Text>
-            <Text style={[styles.cardValue, { fontSize: 12, marginBottom: 4 }]}>
+            <Text style={[styles.cardValue, { fontSize: 12, marginBottom: 5 }]}>
               {posture.level}
             </Text>
             <Text style={styles.bodyText}>{posture.guidance}</Text>
